@@ -11,11 +11,42 @@ export function resolveDefaultConfigPath(baseDir) {
   return fsSync.existsSync(local) ? local : path.join(baseDir, '..', 'config', 'services.example.yaml');
 }
 
+export function resolveExampleConfigPath(baseDir) {
+  return process.env.EXAMPLE_CONFIG || path.join(baseDir, '..', 'config', 'services.example.yaml');
+}
+
 export class ConfigStore {
-  constructor({ configPath, backupDir = null }) {
+  constructor({ configPath, backupDir = null, backupKeep = 50, seedPath = null }) {
     this.configPath = path.resolve(configPath);
     this.backupDir = backupDir ? path.resolve(backupDir) : path.join(path.dirname(this.configPath), 'backups');
+    this.backupKeep = Number.isInteger(backupKeep) && backupKeep > 0 ? backupKeep : 50;
+    this.seedPath = seedPath ? path.resolve(seedPath) : null;
     this.current = null;
+    this.writable = false;
+  }
+
+  // Seeds a missing catalog from the example file and reports whether the config directory is writable.
+  async prepare() {
+    const dir = path.dirname(this.configPath);
+    if (!fsSync.existsSync(this.configPath)) {
+      if (!this.seedPath || !fsSync.existsSync(this.seedPath)) {
+        throw new Error(`Config file not found: ${this.configPath}`);
+      }
+      try {
+        await fs.mkdir(dir, { recursive: true });
+        await fs.copyFile(this.seedPath, this.configPath);
+      } catch (error) {
+        throw new Error(`Config file ${this.configPath} is missing and could not be created from the example (${error.code || error.message}). Check that the directory is writable by uid ${process.getuid?.() ?? '?'}.`);
+      }
+    }
+    try {
+      await fs.access(dir, fsSync.constants.W_OK);
+      await fs.access(this.configPath, fsSync.constants.W_OK);
+      this.writable = true;
+    } catch {
+      this.writable = false;
+    }
+    return { writable: this.writable };
   }
 
   async load() {
@@ -41,6 +72,7 @@ export class ConfigStore {
   }
 
   async save(nextConfig, { reason = 'api-write' } = {}) {
+    if (!this.writable) throw new Error('Config is read-only: the config directory or file is not writable by the dashboard process.');
     const normalized = normalizeConfig(nextConfig);
     await this.backup({ reason });
     const serialized = yaml.dump(denormalizeConfig(normalized), { lineWidth: 120, noRefs: true, sortKeys: false });
@@ -57,7 +89,15 @@ export class ConfigStore {
     const base = path.basename(this.configPath, ext);
     const target = path.join(this.backupDir, `${base}.backup-${stamp}-${safeReason}${ext}`);
     await fs.copyFile(this.configPath, target);
+    await this.pruneBackups(`${base}.backup-`, ext);
     return target;
+  }
+
+  async pruneBackups(prefix, ext) {
+    const names = (await fs.readdir(this.backupDir)).filter((name) => name.startsWith(prefix) && name.endsWith(ext)).sort();
+    const stale = names.slice(0, Math.max(0, names.length - this.backupKeep));
+    await Promise.all(stale.map((name) => fs.rm(path.join(this.backupDir, name), { force: true })));
+    return stale;
   }
 }
 
