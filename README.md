@@ -15,14 +15,18 @@ The goal is to stop memorizing `ip:port` pairs without touching real server conf
 - Dynamic config-backed proxy routing; saved proxy changes do not need route remounts.
 - Optional HTTP Basic auth; admin writes are locked unless auth is enabled.
 - Docker and Docker Compose scaffold.
-- Safe default bind to `127.0.0.1`.
+- Safe default bind to `127.0.0.1` (both `npm start` via `HOST` and the Compose port mapping).
+- Green/red status dots from background probes of each configured service (`statusPath` optional, `STATUS_CHECKS=false` disables).
+- Backup rotation (`BACKUP_KEEP`, default 50).
+- WebSocket proxying with auth enforced on upgrades.
 
 ## Quick start with Docker Compose
 
 ```bash
-cd /home/node/.openclaw/workspace/krusty-krab/repos/xp-server-dashboard
 cp .env.example .env
+# Optional: the container seeds config/services.local.yaml from the example on first start.
 cp config/services.example.yaml config/services.local.yaml
+# The container user must own ./config (check: stat -c '%u:%g' config); set DASHBOARD_UID/DASHBOARD_GID in .env if not 1000.
 # edit .env: set AUTH_PASSWORD to a real long random value
 # edit config/services.local.yaml: replace example hostnames/ports with your private LAN/tailnet targets
 docker compose up --build
@@ -75,7 +79,7 @@ Every successful write:
 3. atomically rewrites the YAML file;
 4. refreshes the dashboard immediately.
 
-Admin write APIs are enabled only when `AUTH_USERNAME` and `AUTH_PASSWORD` are set. The entire app is then protected by Basic auth, including `/api/config`; `/api/health` stays open for health checks. For localhost-only development, `ALLOW_UNAUTHENTICATED_WRITES=true` is available, but do not use it on LAN/tailnet/public binds.
+The whole admin API (`/api/admin/*`, `/api/reload`) is enabled only when `AUTH_USERNAME` and `AUTH_PASSWORD` are set; without them it returns 403, including reads, because it exposes upstream URLs. The entire app is then protected by Basic auth, including `/api/config`; `/api/health` stays open for health checks. Repeated failed logins from one address are rate-limited (429), and cross-origin state changes are rejected. For localhost-only development, `ALLOW_UNAUTHENTICATED_WRITES=true` is available, but do not use it on LAN/tailnet/public binds.
 
 ## Configuration
 
@@ -103,7 +107,8 @@ Fields:
 - `icon`: one of `crab`, `folder`, `chart`, `document`, `window`, `home`, `media`, `terminal`, `lock`.
 - `category`: dashboard grouping.
 - `proxy`: if `true`, the dashboard proxies the service under `path`; if `false`, `/go/:id` redirects to the target.
-- `path`: local proxy mount path. Use a unique trailing-slash path outside reserved prefixes `/api` and `/assets`.
+- `path`: local proxy mount path. Use a unique trailing-slash path outside reserved prefixes `/api` and `/assets`. Matching is on path-segment boundaries and the longest path wins, so `/proxy/a/b/` can coexist with `/proxy/a/`. `/proxy/a` redirects to `/proxy/a/`.
+- `statusPath`: optional path appended to `url` for the status probe (e.g. `/health`). Any HTTP answer below 500 counts as up.
 - `accent`: optional `#rrggbb` card color.
 
 `config/services.local.yaml` is gitignored on purpose. Keep real service names/URLs there; keep reusable examples in `config/services.example.yaml`.
@@ -125,11 +130,13 @@ theme:
   taskTitle: Krusty Krab Control Panel
 ```
 
-`/assets/clippy.png` is intentionally not bundled. If you have a licensed/original Clippy image, drop it into `src/public/assets/clippy.png` or mount/copy it there in Docker. Without it, the UI falls back to the local `clippy.svg` paperclip helper.
+The original Clippy sprite assets (`clippy.png`, `clippy-map.png`, `clippy-agent.js`) are Microsoft property and are gitignored, so they are neither committed nor built into the Docker image. To use them locally, drop them into `src/public/assets/` (outside Docker) or bind-mount them. Without them the UI falls back to the bundled `clippy.svg` paperclip.
 
 ## Docker Compose notes
 
-Compose mounts `./config` as writable `/app/config` so the Service Manager can persist YAML and backups. `SERVICES_FILE` names the catalog file inside that directory, defaulting to `services.local.yaml`.
+Compose mounts `./config` as writable `/app/config` so the Service Manager can persist YAML and backups. `SERVICES_FILE` names the catalog file inside that directory, defaulting to `services.local.yaml`; if it does not exist the app seeds it from the bundled example. The container runs as `DASHBOARD_UID:DASHBOARD_GID` (default 1000:1000), which must be able to write `./config`; if it cannot, the dashboard starts read-only and says so in the UI and logs. The image has a `HEALTHCHECK` on `/api/health`.
+
+TLS is not terminated here. Put Caddy/Tailscale Serve/nginx in front for HTTPS, and set `TRUST_PROXY=true` only when the proxy is the sole path in.
 
 If Docker CLI/daemon is unavailable, use the non-Docker start path above; the app itself does not need Docker.
 
@@ -139,7 +146,7 @@ If Docker CLI/daemon is unavailable, use the non-Docker start path above; the ap
 - LAN/tailnet exposure is explicit through `DASHBOARD_BIND`.
 - Reverse proxy is allowlist-only from YAML config.
 - No discovery scan, no Docker socket mount, no host config edits.
-- Admin writes require Basic auth by default.
+- The admin API requires Basic auth by default (403 otherwise); WebSocket upgrades are authenticated too.
 
 For serious/public exposure, put this behind Tailscale ACLs plus Caddy/Authelia/OAuth or equivalent. Tailscale/private LAN is the intended boundary; the dashboard is not a hardened internet-facing control plane.
 
@@ -155,8 +162,9 @@ Checks:
 ```bash
 npm run check            # JS syntax checks
 npm run config:fuzz      # service/catalog validation edge cases
+npm run unit             # proxy matching, auth lockout, backup rotation, status probes
 npm run static:validate  # Docker/Compose/YAML safety checks without Docker daemon
-npm run smoke            # starts the server, exercises auth, CRUD, YAML writes, dynamic proxy
+npm run smoke            # starts the server, exercises auth, CRUD, YAML writes, proxy, WebSocket auth, locked admin API
 npm test                 # all of the above
 ```
 

@@ -22,6 +22,7 @@ There is no Docker socket, host scan, system reverse-proxy edit, or magic discov
 - `src/config-store.js` owns YAML loading, validation, normalization, atomic writes, and backups.
 - `src/auth.js` owns Basic auth and the write gate.
 - `src/proxy-router.js` is a config-backed proxy dispatcher. Proxy changes take effect after saving/reloading config; Express routes do not need to be remounted per service.
+- `src/status.js` probes configured services in the background and serves `/api/status` (up/down/unknown only, no URLs or error details).
 - `src/public/app.js` renders the desktop and Service Manager UI.
 
 This split is intentionally small so later providers can be added without turning `server.js` into seafood pasta.
@@ -37,6 +38,9 @@ The Service Manager calls admin APIs:
 - `POST /api/admin/services/reorder` persists card order.
 - `POST /api/admin/config` replaces the whole catalog.
 - `POST /api/reload` reloads YAML changed outside the UI.
+- `GET /api/status` returns the latest probe results for every service.
+
+All of `/api/admin/*` and `/api/reload` return 403 unless auth is configured (or `ALLOW_UNAUTHENTICATED_WRITES=true`), and non-GET requests with a foreign `Origin`/`Sec-Fetch-Site` are rejected.
 
 Every write is validated, creates a timestamped backup, and then atomically replaces the YAML file.
 
@@ -76,7 +80,7 @@ Path-based proxying works for many simple apps. Some services assume they are mo
 - upstream `root_url` / `base_url` configuration;
 - `X-Forwarded-*` headers;
 - subdomain-based routing instead of path routing;
-- WebSocket support, already enabled here.
+- WebSocket support, enabled here; upgrades are authenticated in `server.js` before being handed to the proxy.
 
 If an app behaves badly under `/proxy/name/`, keep it as a launcher first.
 
@@ -87,7 +91,6 @@ Possible next providers:
 - read-only Docker Compose labels;
 - Tailscale service bookmarks;
 - manually curated groups from several YAML files;
-- cached health checks/status badges.
 
 Provider output should be normalized into the same service object before it reaches the UI/proxy layer.
 
