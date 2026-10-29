@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import yaml from 'js-yaml';
+import { normalizeConfig } from '../src/config-store.js';
+
+async function text(file) { return readFile(new URL(`../${file}`, import.meta.url), 'utf8'); }
+
+const compose = yaml.load(await text('docker-compose.yml'));
+assert.ok(compose.services?.['xp-server-dashboard'], 'compose service missing');
+const service = compose.services['xp-server-dashboard'];
+assert.deepEqual(service.ports, ['${DASHBOARD_BIND:-127.0.0.1}:8088:8080'], 'compose must default-bind to localhost');
+assert.ok(!JSON.stringify(service.volumes || []).includes('docker.sock'), 'compose must not mount Docker socket');
+assert.ok(String(service.environment?.AUTH_PASSWORD).includes('AUTH_PASSWORD'), 'compose should read auth password from environment');
+assert.equal(service.environment?.ALLOW_UNAUTHENTICATED_WRITES, '${ALLOW_UNAUTHENTICATED_WRITES:-false}', 'compose should default unauthenticated writes off');
+assert.equal(service.environment?.SERVICES_CONFIG, '/app/config/${SERVICES_FILE:-services.local.yaml}', 'compose config path mismatch');
+
+const override = yaml.load(await text('docker-compose.override.example.yml'));
+assert.ok(override.services?.['xp-server-dashboard'], 'override example service missing');
+assert.ok(!JSON.stringify(override).includes('docker.sock'), 'override example must not mount Docker socket');
+
+const exampleConfig = yaml.load(await text('config/services.example.yaml'));
+const normalized = normalizeConfig(exampleConfig);
+assert.ok(normalized.services.length >= 3, 'example config should include multiple demo services');
+assert.ok(normalized.services.every((service) => service.url.includes('example.internal') || service.url.includes('host.docker.internal')), 'example config should not contain real service targets');
+
+const envExample = await text('.env.example');
+assert.match(envExample, /DASHBOARD_BIND=127\.0\.0\.1/, '.env example should bind locally by default');
+assert.ok(!envExample.split('\n').some((line) => /^\s*DASHBOARD_BIND=0\.0\.0\.0/.test(line)), '.env example should not default/recommend public bind');
+assert.match(envExample, /AUTH_PASSWORD=change-me-long-random-password/, '.env example should contain placeholder auth only');
+
+const dockerfile = await text('Dockerfile');
+assert.match(dockerfile, /USER node/, 'Dockerfile should run as node user');
+assert.ok(!dockerfile.includes('docker.sock'), 'Dockerfile must not reference Docker socket');
+assert.ok(!dockerfile.includes('apk add docker'), 'Dockerfile must not install Docker');
+
+console.log('static-validate ok');

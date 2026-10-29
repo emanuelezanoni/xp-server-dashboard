@@ -1,0 +1,25 @@
+{
+  "name": "xp-server-dashboard",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local Windows XP-themed server dashboard and allowlisted reverse proxy launcher.",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "check": "node --check src/server.js && node --check src/config-store.js && node --check src/auth.js && node --check src/proxy-router.js && node --check src/public/app.js && node --check scripts/smoke-test.mjs && node --check scripts/config-fuzz.mjs && node --check scripts/static-validate.mjs",
+    "config:fuzz": "node scripts/config-fuzz.mjs",
+    "static:validate": "node scripts/static-validate.mjs",
+    "smoke": "node scripts/smoke-test.mjs",
+    "test": "npm run check && npm run config:fuzz && npm run static:validate && npm run smoke"
+  },
+  "dependencies": {
+    "express": "^4.18.3",
+    "http-proxy-middleware": "^2.0.6",
+    "js-yaml": "^4.1.0",
+    "morgan": "^1.10.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

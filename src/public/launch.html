@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Launching...</title><link rel="stylesheet" href="/styles.css"></head>
+<body>
+  <main class="desktop"><section class="window error-window"><header class="titlebar"><div class="titlebar-title">Launching shortcut</div></header><div class="content"><p id="message">Resolving shortcut...</p><a class="xp-button" href="/">Back</a></div></section></main>
+  <script type="module">
+    const id = new URLSearchParams(location.search).get('service');
+    const cfg = await fetch('/api/config').then(r => r.json());
+    const service = (cfg.services || []).find(item => item.id === id);
+    const msg = document.querySelector('#message');
+    if (!service) {
+      msg.textContent = 'Unknown shortcut.';
+    } else if (service.proxy) {
+      location.replace(service.path);
+    } else {
+      msg.textContent = `Opening ${service.name}. If the popup was blocked, use the dashboard card again.`;
+      // The real URL is intentionally kept server-side; launchers are for discovery, proxied apps avoid ports.
+      msg.insertAdjacentHTML('beforeend', '<br><small>Set proxy: true for no ip:port exposure in the browser bar.</small>');
+    }
+  </script>
+</body>
+</html>

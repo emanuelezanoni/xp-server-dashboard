@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>XP Server Dashboard</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <main class="desktop" aria-live="polite">
+    <section class="window main-window" role="application" aria-label="Server dashboard">
+      <header class="titlebar">
+        <div class="titlebar-title"><span class="app-icon">🖥️</span><span id="title">XP Server Dashboard</span></div>
+        <div class="window-buttons" aria-hidden="true"><span>_</span><span>□</span><span>×</span></div>
+      </header>
+      <div class="toolbar">
+        <button id="allButton" class="xp-button active" type="button">All Programs</button>
+        <div id="categories" class="categories"></div>
+        <span class="toolbar-spacer"></span>
+        <button id="manageButton" class="xp-button admin-button" type="button">⚙ Manage services</button>
+      </div>
+      <div class="content">
+        <aside class="start-panel">
+          <div class="user-card">
+            <div id="startAvatar" class="avatar">🦞</div>
+            <div><strong id="startTitle">Administrator</strong><small id="subtitle">Local services</small></div>
+          </div>
+          <p id="startHint" class="hint">Click a shortcut to open the service. Proxied apps stay under this dashboard URL when enabled.</p>
+          <div class="start-personal">
+            <strong>Pinned for this box</strong>
+            <span>LAN services · YAML backed · no mystery ports</span>
+          </div>
+          <p id="authStatus" class="auth-status">Security boundary: local/private network</p>
+          <p id="writeStatus" class="write-status"></p>
+        </aside>
+        <section id="serviceGrid" class="service-grid"></section>
+      </div>
+    </section>
+
+    <section id="manager" class="manager" hidden aria-label="Service manager">
+      <div class="window manager-window">
+        <header class="titlebar">
+          <div class="titlebar-title"><span>🛠️</span><span>Service Manager</span></div>
+          <button id="closeManager" class="titlebar-close" type="button" aria-label="Close">×</button>
+        </header>
+        <div class="manager-body">
+          <section class="service-list-panel">
+            <div class="panel-heading">
+              <strong>Shortcuts</strong>
+              <button id="newService" class="xp-button" type="button">New</button>
+            </div>
+            <div id="adminServiceList" class="admin-service-list"></div>
+          </section>
+          <form id="serviceForm" class="service-form">
+            <label>ID <input name="id" required pattern="[a-z0-9][a-z0-9-]*" maxlength="48" placeholder="metrics" /></label>
+            <label>Name <input name="name" required maxlength="80" placeholder="Grafana" /></label>
+            <label>Description <input name="description" maxlength="180" placeholder="Metrics dashboard" /></label>
+            <label>URL <input name="url" required type="url" placeholder="http://host.docker.internal:3000" /></label>
+            <div class="form-row">
+              <label>Category <input name="category" maxlength="60" placeholder="Observability" /></label>
+              <label>Icon
+                <select name="icon">
+                  <option>window</option><option>crab</option><option>folder</option><option>chart</option><option>document</option><option>home</option><option>media</option><option>terminal</option><option>lock</option>
+                </select>
+              </label>
+            </div>
+            <div class="form-row compact-row">
+              <label class="checkbox"><input name="proxy" type="checkbox" /> Proxy under dashboard</label>
+              <label>Proxy path <input name="path" placeholder="/proxy/metrics/" /></label>
+              <label>Accent <input name="accent" placeholder="#245edb" pattern="#[0-9a-fA-F]{6}" /></label>
+            </div>
+            <div class="manager-actions">
+              <button id="saveService" class="xp-button primary" type="submit">Save</button>
+              <button id="deleteService" class="xp-button danger" type="button">Delete</button>
+              <button id="moveUp" class="xp-button" type="button">↑</button>
+              <button id="moveDown" class="xp-button" type="button">↓</button>
+              <span id="formStatus" class="form-status" role="status"></span>
+            </div>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <section id="clippy" class="clippy" aria-label="Clippy helper">
+      <div class="bubble">
+        <strong>Clippy</strong>
+        <p id="clippyText">It looks like you're trying to avoid memorizing ports. Correct.</p>
+      </div>
+      <button class="clip" type="button" aria-label="Ask Clippy"><img id="clippyImage" src="/assets/clippy.png" alt="Clippy" /></button>
+    </section>
+  </main>
+
+  <footer class="taskbar">
+    <button class="start-button" type="button" aria-label="Open shell menu"><span class="start-mark">🦞</span><span id="startButtonLabel">start</span></button>
+    <div id="taskTitle" class="taskbar-item">XP Server Dashboard</div>
+    <time id="clock" class="clock"></time>
+  </footer>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

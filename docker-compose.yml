@@ -1,0 +1,23 @@
+services:
+  xp-server-dashboard:
+    build: .
+    container_name: xp-server-dashboard
+    restart: unless-stopped
+    # Safe default: localhost only. For LAN/tailnet, set DASHBOARD_BIND to a LAN/Tailscale IP.
+    # Example: DASHBOARD_BIND=100.x.y.z docker compose up -d
+    ports:
+      - "${DASHBOARD_BIND:-127.0.0.1}:8088:8080"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      NODE_ENV: production
+      PORT: 8080
+      SERVICES_CONFIG: /app/config/${SERVICES_FILE:-services.local.yaml}
+      CONFIG_BACKUP_DIR: /app/config/backups
+      TRUST_PROXY: "false"
+      AUTH_USERNAME: ${AUTH_USERNAME:-}
+      AUTH_PASSWORD: ${AUTH_PASSWORD:-}
+      ALLOW_UNAUTHENTICATED_WRITES: ${ALLOW_UNAUTHENTICATED_WRITES:-false}
+    volumes:
+      # Writable mount enables live service editing and YAML backups.
+      - ./config:/app/config

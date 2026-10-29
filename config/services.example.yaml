@@ -1,0 +1,48 @@
+title: "XP Server Dashboard"
+subtitle: "LAN/tailnet dashboard. No raw ip:port spelunking."
+
+theme:
+  wallpaper: "bliss"
+  clippy: true
+  clippyImage: "/assets/clippy.png" # drop an original/licensed Clippy PNG here; falls back to /assets/clippy.svg
+  startTitle: "Krusty Krab Admin"
+  startSubtitle: "LAN/tailnet services"
+  startAvatar: "🦞"
+  startHint: "One tiny desktop for local services, proxy-safe shortcuts, and fewer cursed ip:port rituals."
+  startButton: "open shell"
+  taskTitle: "Krusty Krab Control Panel"
+
+services:
+  - id: control-panel
+    name: Control Panel
+    description: Example launcher to an internal admin surface
+    url: http://host.docker.internal:3000
+    icon: crab
+    category: Control
+    proxy: false
+    path: /proxy/control-panel/
+
+  - id: files
+    name: File Sync
+    description: Example private file-sync dashboard
+    url: http://host.docker.internal:8384
+    icon: folder
+    category: Storage
+    proxy: false
+
+  - id: metrics
+    name: Metrics
+    description: Example reverse-proxied observability app
+    url: http://host.docker.internal:3001
+    icon: chart
+    category: Observability
+    proxy: true
+    path: /proxy/metrics/
+
+  - id: docs
+    name: Server Docs
+    description: Example plain link to an internal docs site
+    url: http://example.internal:8080
+    icon: document
+    category: Docs
+    proxy: false

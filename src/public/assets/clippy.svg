@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="220" viewBox="0 0 180 220" role="img" aria-label="Paperclip helper fallback">
+  <defs>
+    <linearGradient id="wire" x1="0" x2="1" y1="0" y2="1">
+      <stop offset="0" stop-color="#f8fbff"/>
+      <stop offset="0.45" stop-color="#b9c4cf"/>
+      <stop offset="1" stop-color="#6d7b8a"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="4" dy="7" stdDeviation="3" flood-color="#000" flood-opacity=".28"/>
+    </filter>
+  </defs>
+  <g filter="url(#shadow)" transform="rotate(-9 92 112)">
+    <path d="M99 29c24 4 39 27 35 51l-16 92c-5 29-32 49-61 44s-49-32-44-61L31 51c4-22 25-37 47-33s37 25 33 47L94 163c-2 12-14 21-26 19s-21-14-19-26L65 65" fill="none" stroke="url(#wire)" stroke-width="18" stroke-linecap="round"/>
+    <path d="M99 29c24 4 39 27 35 51l-16 92c-5 29-32 49-61 44" fill="none" stroke="#ffffff" stroke-opacity=".72" stroke-width="6" stroke-linecap="round"/>
+    <circle cx="65" cy="55" r="9" fill="#fff" stroke="#1f2d3a" stroke-width="3"/>
+    <circle cx="100" cy="61" r="9" fill="#fff" stroke="#1f2d3a" stroke-width="3"/>
+    <circle cx="68" cy="56" r="3" fill="#111"/>
+    <circle cx="97" cy="62" r="3" fill="#111"/>
+    <path d="M70 89c9 9 23 10 33 2" fill="none" stroke="#1f2d3a" stroke-width="4" stroke-linecap="round"/>
+  </g>
+</svg>

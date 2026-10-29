@@ -1,0 +1,193 @@
+import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
+import path from 'node:path';
+import yaml from 'js-yaml';
+
+const RESERVED_PATH_PREFIXES = ['/api', '/assets'];
+const ICONS = new Set(['crab', 'folder', 'chart', 'document', 'window', 'home', 'media', 'terminal', 'lock']);
+
+export function resolveDefaultConfigPath(baseDir) {
+  const local = path.join(baseDir, '..', 'config', 'services.local.yaml');
+  return fsSync.existsSync(local) ? local : path.join(baseDir, '..', 'config', 'services.example.yaml');
+}
+
+export class ConfigStore {
+  constructor({ configPath, backupDir = null }) {
+    this.configPath = path.resolve(configPath);
+    this.backupDir = backupDir ? path.resolve(backupDir) : path.join(path.dirname(this.configPath), 'backups');
+    this.current = null;
+  }
+
+  async load() {
+    const raw = await fs.readFile(this.configPath, 'utf8');
+    const parsed = yaml.load(raw) || {};
+    this.current = normalizeConfig(parsed);
+    return this.current;
+  }
+
+  get() {
+    if (!this.current) throw new Error('Config has not been loaded');
+    return this.current;
+  }
+
+  safeConfig({ includeAdmin = false } = {}) {
+    const cfg = this.get();
+    return {
+      title: cfg.title,
+      subtitle: cfg.subtitle,
+      theme: cfg.theme,
+      services: cfg.services.map((service) => includeAdmin ? service : publicService(service)),
+    };
+  }
+
+  async save(nextConfig, { reason = 'api-write' } = {}) {
+    const normalized = normalizeConfig(nextConfig);
+    await this.backup({ reason });
+    const serialized = yaml.dump(denormalizeConfig(normalized), { lineWidth: 120, noRefs: true, sortKeys: false });
+    await atomicWrite(this.configPath, serialized);
+    this.current = normalized;
+    return this.current;
+  }
+
+  async backup({ reason = 'manual' } = {}) {
+    const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+    const safeReason = String(reason).replace(/[^a-z0-9-]/gi, '-').slice(0, 40) || 'backup';
+    await fs.mkdir(this.backupDir, { recursive: true });
+    const ext = path.extname(this.configPath) || '.yaml';
+    const base = path.basename(this.configPath, ext);
+    const target = path.join(this.backupDir, `${base}.backup-${stamp}-${safeReason}${ext}`);
+    await fs.copyFile(this.configPath, target);
+    return target;
+  }
+}
+
+export function publicService({ url, ...service }) {
+  return service;
+}
+
+export function normalizeConfig(parsed) {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Config root must be an object');
+  const services = Array.isArray(parsed.services) ? parsed.services.map(normalizeService) : [];
+  ensureUniqueIds(services);
+  ensureUniqueProxyPaths(services);
+  return {
+    title: stringOr(parsed.title, 'XP Server Dashboard', 80),
+    subtitle: stringOr(parsed.subtitle, 'Local services, one ridiculous desktop.', 160),
+    theme: normalizeTheme(parsed.theme),
+    services,
+  };
+}
+
+export function normalizeService(service) {
+  if (!service || typeof service !== 'object' || Array.isArray(service)) throw new Error('Each service must be an object');
+  const id = requiredString(service.id, 'id', 48);
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(id)) throw new Error(`Invalid service id '${id}': use lowercase letters, numbers, and dashes`);
+  const name = requiredString(service.name, `name for ${id}`, 80);
+  const url = normalizeTargetUrl(requiredString(service.url, `url for ${id}`, 600), id);
+  const proxy = Boolean(service.proxy);
+  const path = normalizeProxyPath(service.path || `/proxy/${id}/`, id);
+  return {
+    id,
+    name,
+    description: stringOr(service.description, '', 180),
+    url,
+    icon: ICONS.has(service.icon) ? service.icon : 'window',
+    category: stringOr(service.category, 'Services', 60),
+    proxy,
+    path,
+    statusPath: service.statusPath ? normalizeStatusPath(service.statusPath, id) : null,
+    accent: normalizeAccent(service.accent),
+  };
+}
+
+function denormalizeConfig(config) {
+  return {
+    title: config.title,
+    subtitle: config.subtitle,
+    theme: config.theme,
+    services: config.services.map((service) => Object.fromEntries(Object.entries(service).filter(([, value]) => value !== null && value !== ''))),
+  };
+}
+
+function normalizeTheme(theme) {
+  return theme && typeof theme === 'object' && !Array.isArray(theme)
+    ? {
+        wallpaper: stringOr(theme.wallpaper, 'bliss', 40),
+        clippy: theme.clippy !== false,
+        clippyImage: stringOr(theme.clippyImage, '/assets/clippy.png', 180),
+        startTitle: stringOr(theme.startTitle, 'Administrator', 80),
+        startSubtitle: stringOr(theme.startSubtitle, 'Local services', 120),
+        startAvatar: stringOr(theme.startAvatar, '🦞', 12),
+        startHint: stringOr(theme.startHint, 'Click a shortcut to open the service. Proxied apps stay under this dashboard URL when enabled.', 240),
+        startButton: stringOr(theme.startButton, 'start', 40),
+        taskTitle: stringOr(theme.taskTitle, 'XP Server Dashboard', 80),
+      }
+    : {};
+}
+
+function requiredString(value, field, max) {
+  const out = String(value || '').trim();
+  if (!out) throw new Error(`Missing required field: ${field}`);
+  if (out.length > max) throw new Error(`${field} is too long`);
+  return out;
+}
+
+function stringOr(value, fallback, max) {
+  const out = String(value ?? '').trim() || fallback;
+  if (out.length > max) throw new Error(`Value '${out.slice(0, 20)}...' is too long`);
+  return out;
+}
+
+function normalizeTargetUrl(value, id) {
+  let target;
+  try { target = new URL(value); } catch { throw new Error(`Invalid URL for service '${id}'`); }
+  if (!['http:', 'https:'].includes(target.protocol)) throw new Error(`Service '${id}' must use http/https`);
+  target.hash = '';
+  target.username = '';
+  target.password = '';
+  return target.toString().replace(/\/$/, '');
+}
+
+function normalizeProxyPath(rawPath, id) {
+  const proxyPath = String(rawPath || '').trim();
+  if (!proxyPath.startsWith('/')) throw new Error(`Proxy path for '${id}' must start with /`);
+  if (proxyPath === '/' || proxyPath.includes('..') || proxyPath.includes('\\')) throw new Error(`Unsafe proxy path for '${id}'`);
+  if (RESERVED_PATH_PREFIXES.some((prefix) => proxyPath === prefix || proxyPath.startsWith(`${prefix}/`))) {
+    throw new Error(`Proxy path for '${id}' uses reserved prefix '${proxyPath}'`);
+  }
+  return proxyPath.endsWith('/') ? proxyPath : `${proxyPath}/`;
+}
+
+function normalizeStatusPath(rawPath, id) {
+  const statusPath = String(rawPath || '').trim();
+  if (!statusPath.startsWith('/') || statusPath.includes('..') || statusPath.includes('\\')) throw new Error(`Unsafe statusPath for '${id}'`);
+  return statusPath;
+}
+
+function normalizeAccent(value) {
+  const accent = String(value || '').trim();
+  return /^#[0-9a-f]{6}$/i.test(accent) ? accent : null;
+}
+
+function ensureUniqueIds(services) {
+  const seen = new Set();
+  for (const service of services) {
+    if (seen.has(service.id)) throw new Error(`Duplicate service id: ${service.id}`);
+    seen.add(service.id);
+  }
+}
+
+function ensureUniqueProxyPaths(services) {
+  const seen = new Set();
+  for (const service of services.filter((item) => item.proxy)) {
+    if (seen.has(service.path)) throw new Error(`Duplicate proxy path: ${service.path}`);
+    seen.add(service.path);
+  }
+}
+
+async function atomicWrite(filePath, data) {
+  const dir = path.dirname(filePath);
+  const tmp = path.join(dir, `.${path.basename(filePath)}.${process.pid}.${Date.now()}.tmp`);
+  await fs.writeFile(tmp, data, 'utf8');
+  await fs.rename(tmp, filePath);
+}

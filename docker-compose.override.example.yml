@@ -1,0 +1,9 @@
+# Optional local override. Copy to docker-compose.override.yml if you want a different
+# writable config directory or a different catalog file name.
+services:
+  xp-server-dashboard:
+    environment:
+      SERVICES_CONFIG: /app/config/services.local.yaml
+      CONFIG_BACKUP_DIR: /app/config/backups
+    volumes:
+      - ./config:/app/config

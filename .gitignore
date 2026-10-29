@@ -1,0 +1,7 @@
+node_modules/
+.env
+config/services.local.yaml
+.DS_Store
+src/public/assets/clippy.png
+src/public/assets/clippy-map.png
+src/public/assets/clippy-agent.js
