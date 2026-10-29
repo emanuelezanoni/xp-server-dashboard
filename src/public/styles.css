@@ -113,7 +113,7 @@ body[data-wallpaper="classic"] { background: #008080; }
 .start-button:active { transform: translateY(1px); box-shadow: inset 0 2px 4px rgba(0,0,0,.28); }
 .start-mark { font-size: 19px; line-height: 1; filter: drop-shadow(1px 1px 0 rgba(0,0,0,.28)); }
 .taskbar-item { min-width: 220px; height: 30px; display: flex; align-items: center; padding: 0 12px; border-radius: 3px; background: rgba(255,255,255,.16); }
-.clock { margin-left: auto; padding: 0 10px; }
+.clock { margin-left: auto; padding: 0 10px; white-space: nowrap; }
 [hidden] { display: none !important; }
 @media (max-width: 760px) {
   body { overflow: auto; }
@@ -158,7 +158,8 @@ body[data-wallpaper="classic"] { background: #008080; }
 }
 .service-form input:invalid { outline: 2px solid #d83b1f; }
 .form-row { display: grid; grid-template-columns: 1fr 160px; gap: 10px; }
-.compact-row { grid-template-columns: minmax(150px, .8fr) 1fr 120px; align-items: end; }
+.compact-row { grid-template-columns: minmax(150px, .8fr) 1fr 1fr; align-items: end; }
+.compact-row input:not([type=checkbox]) { min-width: 0; width: 100%; box-sizing: border-box; }
 .checkbox { display: flex !important; align-items: center; gap: 8px !important; min-height: 30px; }
 .checkbox input { min-height: auto; }
 .manager-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 6px; }
