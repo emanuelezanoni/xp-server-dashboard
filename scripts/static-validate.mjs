@@ -14,6 +14,9 @@ assert.ok(String(service.environment?.AUTH_PASSWORD).includes('AUTH_PASSWORD'), 
 assert.equal(service.environment?.ALLOW_UNAUTHENTICATED_WRITES, '${ALLOW_UNAUTHENTICATED_WRITES:-false}', 'compose should default unauthenticated writes off');
 assert.equal(service.environment?.SERVICES_CONFIG, '/app/config/${SERVICES_FILE:-services.local.yaml}', 'compose config path mismatch');
 
+assert.match(String(service.user), /DASHBOARD_UID/, 'compose should run as a configurable uid matching the config volume');
+assert.equal(service.environment?.HOST, '0.0.0.0', 'container must listen on all interfaces; host exposure is controlled by the port mapping');
+
 const override = yaml.load(await text('docker-compose.override.example.yml'));
 assert.ok(override.services?.['xp-server-dashboard'], 'override example service missing');
 assert.ok(!JSON.stringify(override).includes('docker.sock'), 'override example must not mount Docker socket');
@@ -30,6 +33,9 @@ assert.match(envExample, /AUTH_PASSWORD=change-me-long-random-password/, '.env e
 
 const dockerfile = await text('Dockerfile');
 assert.match(dockerfile, /USER node/, 'Dockerfile should run as node user');
+assert.match(dockerfile, /HEALTHCHECK/, 'Dockerfile should define a healthcheck');
+assert.match(dockerfile, /npm ci/, 'Dockerfile should install from the lockfile');
+assert.ok(!/COPY config\/services\.example\.yaml \.\/config\//.test(dockerfile), 'Dockerfile must not bake the catalog into the mounted config path');
 assert.ok(!dockerfile.includes('docker.sock'), 'Dockerfile must not reference Docker socket');
 assert.ok(!dockerfile.includes('apk add docker'), 'Dockerfile must not install Docker');
 

@@ -5,3 +5,5 @@ config/services.local.yaml
 src/public/assets/clippy.png
 src/public/assets/clippy-map.png
 src/public/assets/clippy-agent.js
+
+config/backups/

@@ -2,7 +2,7 @@ const iconMap = {
   crab: '🦞', folder: '📁', chart: '📊', document: '📄', window: '🪟', home: '🏠', media: '🎛️', terminal: '💾', lock: '🔐'
 };
 
-const state = { services: [], activeCategory: 'All', admin: [], selectedId: null, writesEnabled: false, saving: false };
+const state = { status: {}, services: [], activeCategory: 'All', admin: [], selectedId: null, writesEnabled: false, saving: false };
 
 const $ = (selector) => document.querySelector(selector);
 const titleEl = $('#title');
@@ -30,6 +30,20 @@ function serviceHref(service) {
   return service.proxy ? service.path : `/go/${encodeURIComponent(service.id)}`;
 }
 
+function statusOf(id) {
+  return state.status[id]?.state || 'unknown';
+}
+
+async function loadStatus() {
+  try {
+    const result = await api('/api/status');
+    state.status = result.status || {};
+    renderServices();
+  } catch {
+    // Status is decorative; keep the last known dots.
+  }
+}
+
 function renderEmptyState(visible) {
   if (visible.length) return '';
   return '<div class="empty-state"><strong>No shortcuts here.</strong><span>Clippy ate the YAML, or this category is empty.</span></div>';
@@ -46,6 +60,7 @@ function renderServices() {
       <span class="shortcut-name">${escapeHtml(service.name)}</span>
       <small>${escapeHtml(service.description || service.category || '')}</small>
       <em>${service.proxy ? 'proxied' : 'launcher'}</em>
+      <i class="status-dot ${escapeAttr(statusOf(service.id))}" title="${escapeAttr(statusOf(service.id))}" aria-label="status: ${escapeAttr(statusOf(service.id))}"></i>
     </a>
   `).join('') || renderEmptyState(visible);
 }
@@ -91,7 +106,7 @@ function selectService(id) {
 }
 
 function blankService() {
-  return { id: '', name: '', description: '', url: '', icon: 'window', category: 'Services', proxy: false, path: '', accent: '' };
+  return { id: '', name: '', description: '', url: '', icon: 'window', category: 'Services', proxy: false, path: '', statusPath: '', accent: '' };
 }
 
 function formService() {
@@ -111,7 +126,11 @@ async function loadConfig() {
     : 'Security boundary: localhost/Tailscale/private network only';
   authStatusEl.classList.toggle('auth-enabled', Boolean(config.authEnabled));
   state.writesEnabled = Boolean(config.writesEnabled);
-  writeStatusEl.textContent = state.writesEnabled ? 'Live editing enabled. Saves create YAML backups.' : 'Live editing locked until Basic auth is configured.';
+  writeStatusEl.textContent = state.writesEnabled
+    ? 'Live editing enabled. Saves create YAML backups.'
+    : config.configWritable === false
+      ? 'Live editing disabled: config file is not writable by the server.'
+      : 'Live editing locked until Basic auth is configured.';
   state.services = config.services || [];
   const theme = config.theme || {};
   document.body.dataset.wallpaper = theme.wallpaper || 'bliss';
@@ -130,7 +149,8 @@ async function loadConfig() {
 async function openManager() {
   manager.hidden = false;
   try {
-    const config = await api('/api/admin/config');
+    // The admin API (which includes upstream URLs) is only reachable with auth; otherwise show the public catalog read-only.
+    const config = state.writesEnabled ? await api('/api/admin/config') : { services: state.services, writesEnabled: false };
     state.admin = config.services || [];
     state.writesEnabled = Boolean(config.writesEnabled);
     $('#newService').disabled = !state.writesEnabled;
@@ -271,3 +291,5 @@ $('#moveDown').addEventListener('click', () => moveSelected(1).catch((error) => 
 tick();
 setInterval(tick, 15000);
 await loadConfig();
+loadStatus();
+setInterval(loadStatus, 30000);
