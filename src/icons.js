@@ -40,6 +40,15 @@ export function resolveSlug(value) {
   return SLUG_ALIASES[slug] || slug;
 }
 
+// Drops fixed width/height from the root <svg> when it has a viewBox, so every logo scales to its box.
+export function normalizeSvg(buffer) {
+  const text = buffer.toString('utf8');
+  const match = text.match(/<svg\b[^>]*>/i);
+  if (!match || !/\bviewBox\s*=/i.test(match[0])) return buffer;
+  const root = match[0].replace(/\s(width|height)\s*=\s*("[^"]*"|'[^']*')/gi, '');
+  return Buffer.from(text.replace(match[0], root), 'utf8');
+}
+
 export function createIconStore({ cacheDir, remote = true, sources = DEFAULT_SOURCES, fetchImpl = (...args) => fetch(...args), timeoutMs = 5000 } = {}) {
   const memory = new Map();
   const misses = new Map();
@@ -50,7 +59,7 @@ export function createIconStore({ cacheDir, remote = true, sources = DEFAULT_SOU
     for (const [ext, type] of [['svg', 'image/svg+xml'], ['png', 'image/png']]) {
       try {
         const body = await fs.readFile(path.join(cacheDir, `${slug}.${ext}`));
-        return { body, type };
+        return { body: ext === 'svg' ? normalizeSvg(body) : body, type };
       } catch {}
     }
     return null;
@@ -77,8 +86,9 @@ export function createIconStore({ cacheDir, remote = true, sources = DEFAULT_SOU
         const body = Buffer.from(await response.arrayBuffer());
         if (!body.length || body.length > MAX_BYTES) continue;
         if (source.ext === 'svg' && !/<svg[\s>]/i.test(body.subarray(0, 4096).toString('utf8'))) continue;
-        await writeCached(slug, source.ext, body);
-        return { body, type: source.type };
+        const clean = source.ext === 'svg' ? normalizeSvg(body) : body;
+        await writeCached(slug, source.ext, clean);
+        return { body: clean, type: source.type };
       } catch {}
     }
     return null;

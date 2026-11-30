@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { ConfigStore, normalizeIcon, normalizeService } from '../src/config-store.js';
-import { parseDockerHost, summarizeContainer, matchContainer, suggestService, imageBase, createDockerClient } from '../src/docker.js';
-import { createIconStore, resolveSlug } from '../src/icons.js';
+import { parseDockerHost, summarizeContainer, resolveSharedNetworks, matchContainer, suggestService, imageBase, createDockerClient } from '../src/docker.js';
+import { createIconStore, resolveSlug, normalizeSvg } from '../src/icons.js';
 import { findProxiedService } from '../src/proxy-router.js';
 import { createAuth } from '../src/auth.js';
 import { createStatusMonitor } from '../src/status.js';
@@ -103,6 +103,8 @@ assert.equal(normalizeIcon(''), 'window');
 assert.equal(normalizeService({ id: 'a', name: 'A', url: 'http://x', container: 'immich_server' }).container, 'immich_server');
 assert.throws(() => normalizeService({ id: 'a', name: 'A', url: 'http://x', container: '../etc' }), /container/);
 assert.equal(resolveSlug('adguard'), 'adguard-home');
+assert.equal(normalizeSvg(Buffer.from('<svg xmlns="x" width="578" height="579" viewBox="0 0 578 579"><rect width="5" height="5"/></svg>')).toString(), '<svg xmlns="x" viewBox="0 0 578 579"><rect width="5" height="5"/></svg>', 'root size stripped, children untouched');
+assert.equal(normalizeSvg(Buffer.from('<svg width="10" height="10"></svg>')).toString(), '<svg width="10" height="10"></svg>', 'no viewBox: leave as is');
 assert.equal(resolveSlug('../etc'), null);
 
 // Icon store: first good source wins, is cached on disk, invalid slugs never hit the network.
@@ -143,9 +145,17 @@ const rawContainers = [
   { Id: 'c', Names: ['/immich_server'], Image: 'ghcr.io/immich-app/immich-server:release', State: 'running', Status: 'Up 2 days (healthy)', Ports: [{ PrivatePort: 2283, PublicPort: 2283, Type: 'tcp' }], Labels: {} },
   { Id: 'd', Names: ['/portainer'], Image: 'portainer/portainer-ce', State: 'exited', Status: 'Exited (0) 1 hour ago', Ports: [{ PrivatePort: 9443, PublicPort: 9443, Type: 'tcp' }], Labels: { 'xp.name': 'Portainer CE', 'xp.category': 'System' } },
   { Id: 'e', Names: ['/stack-web-1'], Image: 'nginx', State: 'running', Status: 'Up', Ports: [{ PrivatePort: 80, PublicPort: 8081, Type: 'tcp' }], Labels: { 'com.docker.compose.service': 'web', 'com.docker.compose.project': 'stack' } },
+  { Id: 'g'.repeat(64), Names: ['/gluetun'], Image: 'qmcgaw/gluetun', State: 'running', Status: 'Up', Ports: [{ PrivatePort: 8080, PublicPort: 8080, Type: 'tcp' }], Labels: {}, HostConfig: { NetworkMode: 'bridge' } },
+  { Id: 'h', Names: ['/qbittorrent'], Image: 'lscr.io/linuxserver/qbittorrent', State: 'running', Status: 'Up', Ports: [], Labels: {}, HostConfig: { NetworkMode: `container:${'g'.repeat(64)}` } },
+  { Id: 'i', Names: ['/hostnet'], Image: 'x', State: 'running', Status: 'Up', Ports: [], Labels: {}, HostConfig: { NetworkMode: 'host' } },
   { Id: 'f', Names: ['/secret'], Image: 'x', State: 'running', Status: 'Up', Ports: [], Labels: { 'xp.hide': 'true' } },
 ];
-const containers = rawContainers.map(summarizeContainer);
+const containers = resolveSharedNetworks(rawContainers.map(summarizeContainer));
+const qbit = containers.find((c) => c.name === 'qbittorrent');
+assert.equal(qbit.network.via, 'gluetun', 'network_mode container:<id> resolves to the carrier name');
+assert.equal(qbit.ports[0].public, 8080, 'shared-network container borrows the carrier ports');
+assert.equal(containers.find((c) => c.name === 'hostnet').network.kind, 'host');
+assert.ok(!('fullId' in qbit), 'full ids are not exposed');
 assert.equal(containers[0].ports.length, 1, 'IPv4/IPv6 duplicates collapse');
 assert.equal(containers[0].id.length, 12);
 assert.equal(containers[1].health, 'healthy');

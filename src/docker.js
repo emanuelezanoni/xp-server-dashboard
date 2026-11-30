@@ -45,6 +45,7 @@ export function summarizeContainer(raw) {
   }
   return {
     id: String(raw.Id || '').slice(0, 12),
+    fullId: String(raw.Id || ''),
     name,
     image: String(raw.Image || ''),
     imageBase: imageBase(raw.Image),
@@ -53,6 +54,8 @@ export function summarizeContainer(raw) {
     health,
     created: raw.Created ? raw.Created * 1000 : null,
     ports,
+    // "container:<id>" (e.g. qBittorrent behind gluetun) or "host": ports live elsewhere.
+    networkMode: String(raw.HostConfig?.NetworkMode || ''),
     project: labels['com.docker.compose.project'] || null,
     composeService: labels['com.docker.compose.service'] || null,
     hidden: labels[HIDDEN_LABEL] === 'true',
@@ -97,6 +100,22 @@ export function suggestService(container, linkHost) {
   };
 }
 
+// Containers sharing another container's network (network_mode: service:gluetun) publish nothing themselves:
+// borrow the host's ports and remember who carries them, so links still work.
+export function resolveSharedNetworks(containers) {
+  const byId = new Map(containers.map((item) => [item.fullId, item]));
+  const byName = new Map(containers.map((item) => [item.name, item]));
+  return containers.map(({ fullId, ...container }) => {
+    const mode = container.networkMode;
+    if (mode === 'host') return { ...container, network: { kind: 'host' } };
+    if (!mode.startsWith('container:')) return container;
+    const ref = mode.slice('container:'.length);
+    const carrier = byId.get(ref) || byName.get(ref) || [...byId.values()].find((item) => item.fullId.startsWith(ref));
+    if (!carrier) return { ...container, network: { kind: 'container', via: ref.slice(0, 12) } };
+    return { ...container, ports: container.ports.length ? container.ports : carrier.ports, network: { kind: 'container', via: carrier.name } };
+  });
+}
+
 function prettify(value) {
   return String(value).replace(/[-_]+/g, ' ').replace(/\b\w/g, (char) => char.toUpperCase()).trim();
 }
@@ -137,7 +156,7 @@ export function createDockerClient({ dockerHost = process.env.DOCKER_HOST, linkH
       request('/containers/json?all=1'),
       request('/info').catch(() => null),
     ]);
-    const containers = rawContainers.map(summarizeContainer).sort((a, b) => a.name.localeCompare(b.name));
+    const containers = resolveSharedNetworks(rawContainers.map(summarizeContainer)).sort((a, b) => a.name.localeCompare(b.name));
     return {
       containers,
       info: info ? {

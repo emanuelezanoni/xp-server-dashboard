@@ -215,14 +215,15 @@ button { font: inherit; color: inherit; }
 }
 
 .svc-icon {
-  flex: none; display: grid; place-items: center; width: 48px; height: 48px;
-  filter: drop-shadow(1px 2px 1px rgba(0,0,0,.22));
+  flex: none; display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px;
+  overflow: hidden; filter: drop-shadow(1px 2px 1px rgba(0,0,0,.22));
 }
-.svc-icon img { width: 100%; height: 100%; object-fit: contain; }
+/* min-* 0 + max-* 100%: SVGs with a fixed width/height (navidrome, tdarr…) must never push the box open (Safari/Firefox). */
+.svc-icon img { display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; max-width: 100%; max-height: 100%; object-fit: contain; }
 .svc-icon.emoji { font-size: 36px; line-height: 1; }
 .svc-icon.small { width: 22px; height: 22px; filter: none; }
 .svc-icon.small.emoji { font-size: 17px; }
-.svc-icon.tiny { width: 16px; height: 16px; filter: none; display: inline-grid; vertical-align: -3px; margin-right: 4px; }
+.svc-icon.tiny { width: 16px; height: 16px; filter: none; vertical-align: -3px; margin-right: 4px; }
 .svc-icon.tiny.emoji { font-size: 13px; }
 .svc-icon.big { width: 56px; height: 56px; }
 .svc-icon.big.emoji { font-size: 42px; }
@@ -360,6 +361,7 @@ legend { padding: 0 4px; color: #0046d5; }
 .mono { font-family: Consolas, 'Lucida Console', monospace; font-size: 11px; }
 .port { display: inline-block; margin: 1px 2px 1px 0; padding: 0 5px; border: 1px solid #b7c8e6; border-radius: 8px; background: #eef4ff; font-size: 11px; text-decoration: none; }
 a.port:hover { background: #316ac5; color: white; }
+.via { color: var(--muted); font-size: 11px; margin-left: 2px; white-space: nowrap; }
 .linked { display: inline-flex; align-items: center; margin-right: 6px; white-space: nowrap; }
 
 /* ------------------------------------------------------------ about */

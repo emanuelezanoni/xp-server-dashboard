@@ -888,11 +888,13 @@ async function openDocker() {
 
 function portLinks(container) {
   const host = state.docker?.linkHost || location.hostname;
+  const via = container.network?.kind === 'container' ? `<small class="via" title="Shares the network of ${attr(container.network.via)}">via ${escapeHtml(container.network.via)}</small>` : '';
+  if (container.network?.kind === 'host') return '<small class="via" title="network_mode: host, listens directly on the host">host network</small>';
   return container.ports.map((port) => {
     if (port.type !== 'tcp') return `<span class="port">${port.public}/${port.type}</span>`;
     const scheme = [443, 8443, 9443].includes(port.private) ? 'https' : 'http';
     return `<a class="port" href="${attr(`${scheme}://${host}:${port.public}`)}" target="_blank" rel="noreferrer" title="→ ${port.private}">${port.public}</a>`;
-  }).join(' ') || '<span class="tp-muted">—</span>';
+  }).join(' ') + via || '<span class="tp-muted">—</span>';
 }
 
 function renderDocker() {
