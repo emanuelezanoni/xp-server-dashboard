@@ -4,7 +4,9 @@ COPY package*.json ./
 RUN npm ci --omit=dev
 
 FROM node:22-alpine
+ARG BUILD_SHA=dev
 ENV NODE_ENV=production \
+    BUILD_SHA=${BUILD_SHA} \
     HOST=0.0.0.0 \
     PORT=8080 \
     SERVICES_CONFIG=/app/config/services.local.yaml \

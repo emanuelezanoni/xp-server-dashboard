@@ -3,8 +3,9 @@ import fsSync from 'node:fs';
 import path from 'node:path';
 import yaml from 'js-yaml';
 
-const RESERVED_PATH_PREFIXES = ['/api', '/assets'];
-const ICONS = new Set(['crab', 'folder', 'chart', 'document', 'window', 'home', 'media', 'terminal', 'lock']);
+const RESERVED_PATH_PREFIXES = ['/api', '/assets', '/icons', '/go'];
+// Built-in emoji glyphs. Any other value is a dashboard-icons slug ("jellyfin") or an image URL/path.
+export const ICONS = new Set(['crab', 'folder', 'chart', 'document', 'window', 'home', 'media', 'terminal', 'lock', 'clip', 'globe', 'music', 'photo', 'download', 'shield', 'bell', 'tasks', 'mail', 'cloud', 'game']);
 
 export function resolveDefaultConfigPath(baseDir) {
   const local = path.join(baseDir, '..', 'config', 'services.local.yaml');
@@ -131,8 +132,9 @@ export function normalizeService(service) {
     name,
     description: stringOr(service.description, '', 180),
     url,
-    icon: ICONS.has(service.icon) ? service.icon : 'window',
+    icon: normalizeIcon(service.icon),
     category: stringOr(service.category, 'Services', 60),
+    container: normalizeContainer(service.container, id),
     proxy,
     path,
     statusPath: service.statusPath ? normalizeStatusPath(service.statusPath, id) : null,
@@ -163,6 +165,28 @@ function normalizeTheme(theme) {
         taskTitle: stringOr(theme.taskTitle, 'XP Server Dashboard', 80),
       }
     : {};
+}
+
+export function normalizeIcon(value) {
+  const icon = String(value ?? '').trim();
+  if (!icon) return 'window';
+  if (ICONS.has(icon)) return icon;
+  if (/^[a-z0-9][a-z0-9-]{0,63}$/.test(icon)) return icon;
+  if (icon.length <= 300 && !icon.includes('..') && !/[\s"'<>`\\]/.test(icon)) {
+    if (/^\/[a-zA-Z0-9/_.-]+$/.test(icon)) return icon;
+    try {
+      const url = new URL(icon);
+      if (['http:', 'https:'].includes(url.protocol)) return url.toString();
+    } catch {}
+  }
+  return 'window';
+}
+
+function normalizeContainer(value, id) {
+  const name = String(value ?? '').trim();
+  if (!name) return null;
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(name)) throw new Error(`Invalid container name for '${id}'`);
+  return name;
 }
 
 function requiredString(value, field, max) {

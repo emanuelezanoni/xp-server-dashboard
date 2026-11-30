@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5fa4ff"/>
+      <stop offset=".5" stop-color="#245edb"/>
+      <stop offset="1" stop-color="#0a3cb0"/>
+    </linearGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="wire" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset=".5" stop-color="#d4dde8"/>
+      <stop offset="1" stop-color="#9aa8b8"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="13" fill="url(#bg)" stroke="#06288a" stroke-width="2"/>
+  <path d="M4 16 Q4 4 16 4 H48 Q60 4 60 16 V26 Q32 34 4 26 Z" fill="url(#gloss)"/>
+  <!-- paperclip -->
+  <path d="M38 22 V44 a7 7 0 0 1 -14 0 V18 a5 5 0 0 1 10 0 V42 a1.6 1.6 0 0 1 -3.2 0 V22"
+        fill="none" stroke="#0a2a7a" stroke-opacity=".45" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" transform="translate(1.2 1.6)"/>
+  <path d="M38 22 V44 a7 7 0 0 1 -14 0 V18 a5 5 0 0 1 10 0 V42 a1.6 1.6 0 0 1 -3.2 0 V22"
+        fill="none" stroke="url(#wire)" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- status light -->
+  <circle cx="50" cy="50" r="7.5" fill="#2fb344" stroke="#fff" stroke-width="2.5"/>
+  <circle cx="48" cy="48" r="2.4" fill="#b8ffbf" opacity=".9"/>
+</svg>

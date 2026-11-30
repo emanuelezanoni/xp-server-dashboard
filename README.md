@@ -19,6 +19,32 @@ The goal is to stop memorizing `ip:port` pairs without touching real server conf
 - Green/red status dots from background probes of each configured service (`statusPath` optional, `STATUS_CHECKS=false` disables).
 - Backup rotation (`BACKUP_KEEP`, default 50).
 - WebSocket proxying with auth enforced on upgrades.
+- Real service logos: `icon: sonarr` (any slug from [dashboardicons.com](https://dashboardicons.com) / selfh.st icons), fetched server-side once and cached in `config/icons/`. Built-in emoji names still work and fall back gracefully.
+- Docker discovery (read-only): container state on every card, a Docker window with all containers, ports and host info, and one-click "Add" for containers that are not on the dashboard yet.
+- XP shell: working Start menu, taskbar with window buttons, tray health icon, balloon notifications when a service goes down or comes back, draggable windows.
+- Explorer views (Tiles / Icons / Details), grouping, "problems first", search with `/` or `Ctrl+K` (Enter opens the first match), wallpapers, favicon + installable web app manifest.
+
+## Docker discovery
+
+The dashboard never gets the Docker socket. A [docker-socket-proxy](https://github.com/Tecnativa/docker-socket-proxy) sidecar exposes only `GET /containers` and `GET /info` and refuses every write (`POST=0`); the dashboard reaches it on an internal network via `DOCKER_HOST=tcp://docker-proxy:2375`. [`deploy/docker-compose.yml`](deploy/docker-compose.yml) has it wired in; for local builds use `docker compose --profile docker up` and set `DOCKER_HOST` in `.env`.
+
+Services are matched to containers by `container:` (explicit), then by container name, Compose service name, image name, or a `<id>_`/`<id>-` prefix. Optional container labels:
+
+```yaml
+labels:
+  xp.name: "Uptime Kuma"
+  xp.url: "https://kuma.example.lan"
+  xp.icon: "uptime-kuma"
+  xp.category: "Monitoring"
+  xp.description: "Status pages"
+  xp.hide: "true"   # never suggest this container
+```
+
+`DOCKER_LINK_HOST` sets the host used for links to published ports (defaults to the hostname in the browser). The Docker view is admin-only (it needs sign-in).
+
+## Keyboard
+
+`/` or `Ctrl+K` search · `Enter` open first match · `R` refresh status · `M` Service Manager · `D` Docker · `1`/`2`/`3` Tiles/Icons/Details · `Esc` close.
 
 ## Deploy from the prebuilt image
 
@@ -102,8 +128,9 @@ services:
     name: Metrics
     description: Metrics dashboard
     url: http://host.docker.internal:3001
-    icon: chart
+    icon: grafana            # dashboard-icons slug, image URL, or built-in emoji name (chart, media, folder, ...)
     category: Observability
+    container: grafana       # optional: Docker container name, auto-detected when omitted
     proxy: true
     path: /proxy/metrics/
     accent: "#245edb"

@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
@@ -6,6 +7,8 @@ import { ConfigStore, normalizeService, resolveDefaultConfigPath, resolveExample
 import { createAuth } from './auth.js';
 import { createConfigBackedProxy } from './proxy-router.js';
 import { createStatusMonitor } from './status.js';
+import { createDockerClient } from './docker.js';
+import { createIconStore } from './icons.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -27,7 +30,23 @@ const auth = createAuth({
 await configStore.prepare();
 await configStore.load();
 const status = createStatusMonitor(configStore, { enabled: process.env.STATUS_CHECKS !== 'false' });
-const capabilities = () => ({ authEnabled: auth.enabled, writesEnabled: auth.writesEnabled && configStore.writable, configWritable: configStore.writable });
+const docker = createDockerClient();
+const icons = createIconStore({
+  cacheDir: process.env.ICON_CACHE_DIR || path.join(path.dirname(configStore.configPath), 'icons'),
+  remote: process.env.ICON_REMOTE !== 'false',
+});
+const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+const build = String(process.env.BUILD_SHA || '').slice(0, 12) || 'dev';
+const version = { version: pkg.version, build, startedAt: Date.now() };
+// Asset URLs carry the build id so a new image is never hidden behind a cached app.js.
+const indexHtml = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8').replaceAll('__BUILD__', encodeURIComponent(build === 'dev' ? String(version.startedAt) : build));
+const capabilities = () => ({
+  authEnabled: auth.enabled,
+  writesEnabled: auth.writesEnabled && configStore.writable,
+  configWritable: configStore.writable,
+  dockerEnabled: docker.enabled && auth.writesEnabled,
+  ...version,
+});
 
 app.disable('x-powered-by');
 if (process.env.TRUST_PROXY === 'true') app.set('trust proxy', true);
@@ -48,9 +67,41 @@ app.get('/api/config', (_req, res) => {
   res.json({ ...configStore.safeConfig(), ...capabilities() });
 });
 
-app.get('/api/status', (_req, res) => res.json(status.snapshot()));
+app.get('/api/status', async (_req, res) => {
+  const snapshot = status.snapshot();
+  const containers = await docker.serviceStates(configStore.get().services).catch(() => ({}));
+  for (const [id, container] of Object.entries(containers)) {
+    if (snapshot.status[id]) snapshot.status[id] = { ...snapshot.status[id], container: { state: container.state, health: container.health } };
+  }
+  res.json(snapshot);
+});
+
+app.post('/api/status/refresh', async (_req, res) => {
+  await status.refresh().catch(() => {});
+  res.json({ ok: true });
+});
+
+app.get('/icons/:slug', async (req, res) => {
+  const icon = await icons.get(req.params.slug.replace(/\.(svg|png)$/, ''));
+  if (icon?.error) return res.status(400).type('text/plain').send('Invalid icon slug');
+  if (!icon) return res.status(404).set('Cache-Control', 'public, max-age=600').type('text/plain').send('No icon');
+  res.set({
+    'Content-Type': icon.type,
+    'Cache-Control': 'public, max-age=604800',
+    // Third-party SVGs are images, never documents: no scripts even if opened directly.
+    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+  });
+  return res.send(icon.body);
+});
 
 app.use('/api/admin', auth.requireAdmin);
+
+// Live containers (read-only, via docker-socket-proxy). Admin-only: names/images/ports describe the whole host.
+app.get('/api/admin/docker', async (req, res) => {
+  if (!docker.enabled) return res.json({ enabled: false, containers: [], byService: {} });
+  if (req.query.fresh === '1') await docker.state({ fresh: true });
+  return res.json(await docker.overview(configStore.get().services));
+});
 
 app.get('/api/admin/config', (_req, res) => {
   res.json({ ...configStore.safeConfig({ includeAdmin: true }), ...capabilities() });
@@ -140,7 +191,11 @@ app.get('/go/:id', (req, res) => {
 const proxy = createConfigBackedProxy(configStore);
 app.use(proxy);
 
+const sendIndex = (_req, res) => res.type('html').send(indexHtml);
+app.get(['/', '/index.html', '/index'], sendIndex);
+
 app.use(express.static(path.join(__dirname, 'public'), {
+  index: false,
   extensions: ['html'],
   maxAge: process.env.NODE_ENV === 'production' ? '1h' : 0,
 }));
@@ -152,6 +207,7 @@ app.use((_req, res) => {
 const server = app.listen(port, host, () => {
   console.log(`XP Server Dashboard listening on ${host}:${port}`);
   console.log(`Loaded ${configStore.get().services.length} services from ${configPath}`);
+  console.log(docker.enabled ? `Docker discovery via ${process.env.DOCKER_HOST}` : 'Docker discovery off (set DOCKER_HOST to a docker-socket-proxy)');
   console.log(auth.enabled ? 'Basic auth enabled; admin API enabled' : 'Basic auth disabled; admin API locked unless ALLOW_UNAUTHENTICATED_WRITES=true');
   if (!configStore.writable) console.warn(`Config ${configPath} is not writable by this process; live editing is disabled.`);
   status.start();

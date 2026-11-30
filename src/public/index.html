@@ -2,101 +2,290 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#245edb" />
+  <meta name="color-scheme" content="light" />
   <title>XP Server Dashboard</title>
-  <link rel="stylesheet" href="/styles.css" />
+  <link rel="icon" href="/favicon.svg?v=__BUILD__" type="image/svg+xml" />
+  <link rel="icon" href="/favicon-32.png?v=__BUILD__" type="image/png" sizes="32x32" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=__BUILD__" />
+  <link rel="manifest" href="/manifest.webmanifest?v=__BUILD__" />
+  <link rel="stylesheet" href="/styles.css?v=__BUILD__" />
 </head>
-<body>
-  <main class="desktop" aria-live="polite">
-    <section class="window main-window" role="application" aria-label="Server dashboard">
-      <header class="titlebar">
-        <div class="titlebar-title"><span class="app-icon">🖥️</span><span id="title">XP Server Dashboard</span></div>
-        <div class="window-buttons" aria-hidden="true"><span>_</span><span>□</span><span>×</span></div>
+<body data-wallpaper="bliss" data-view="tiles">
+  <main class="desktop" id="desktop">
+    <!-- Main explorer window -->
+    <section id="win-main" class="window main-window" data-window="main" data-title="Dashboard" data-icon="/favicon.svg" aria-label="Server dashboard">
+      <header class="titlebar" data-drag="false">
+        <div class="titlebar-title"><img class="titlebar-icon" src="/favicon.svg?v=__BUILD__" alt="" /><span id="title">XP Server Dashboard</span></div>
+        <div class="window-buttons">
+          <button type="button" class="wb wb-min" data-action="minimize" aria-label="Minimize"></button>
+          <button type="button" class="wb wb-max" data-action="maximize" aria-label="Maximize"></button>
+          <button type="button" class="wb wb-close" data-action="minimize" aria-label="Close"></button>
+        </div>
       </header>
-      <div class="toolbar">
-        <button id="allButton" class="xp-button active" type="button">All Programs</button>
-        <div id="categories" class="categories"></div>
-        <span class="toolbar-spacer"></span>
-        <button id="manageButton" class="xp-button admin-button" type="button">⚙ Manage services</button>
+
+      <nav class="menubar" aria-label="Menu">
+        <div class="menu" data-menu="file">
+          <button type="button" class="menu-label"><u>F</u>ile</button>
+          <div class="menu-pop" role="menu">
+            <button type="button" data-cmd="refresh-status">Refresh status <kbd>R</kbd></button>
+            <button type="button" data-cmd="reload-config" data-admin>Reload config from disk</button>
+            <hr />
+            <button type="button" data-cmd="open-manager">Service Manager… <kbd>M</kbd></button>
+          </div>
+        </div>
+        <div class="menu" data-menu="view">
+          <button type="button" class="menu-label"><u>V</u>iew</button>
+          <div class="menu-pop" role="menu">
+            <button type="button" data-cmd="view-tiles" data-check="view:tiles">Tiles</button>
+            <button type="button" data-cmd="view-icons" data-check="view:icons">Icons</button>
+            <button type="button" data-cmd="view-details" data-check="view:details">Details</button>
+            <hr />
+            <button type="button" data-cmd="toggle-group" data-check="group">Show in groups</button>
+            <button type="button" data-cmd="toggle-down-first" data-check="downFirst">Problems first</button>
+            <hr />
+            <button type="button" data-cmd="wallpaper-bliss" data-check="wallpaper:bliss">Wallpaper: Bliss</button>
+            <button type="button" data-cmd="wallpaper-autumn" data-check="wallpaper:autumn">Wallpaper: Autumn</button>
+            <button type="button" data-cmd="wallpaper-midnight" data-check="wallpaper:midnight">Wallpaper: Midnight</button>
+            <button type="button" data-cmd="wallpaper-classic" data-check="wallpaper:classic">Wallpaper: Classic teal</button>
+          </div>
+        </div>
+        <div class="menu" data-menu="tools">
+          <button type="button" class="menu-label"><u>T</u>ools</button>
+          <div class="menu-pop" role="menu">
+            <button type="button" data-cmd="open-manager">Service Manager… <kbd>M</kbd></button>
+            <button type="button" data-cmd="open-docker" data-docker>Docker containers… <kbd>D</kbd></button>
+          </div>
+        </div>
+        <div class="menu" data-menu="help">
+          <button type="button" class="menu-label"><u>H</u>elp</button>
+          <div class="menu-pop" role="menu">
+            <button type="button" data-cmd="toggle-clippy" data-check="clippy">Show Clippy</button>
+            <button type="button" data-cmd="shortcuts">Keyboard shortcuts</button>
+            <hr />
+            <button type="button" data-cmd="open-about">About XP Server Dashboard</button>
+          </div>
+        </div>
+      </nav>
+
+      <div class="addressbar">
+        <label for="search">Address</label>
+        <div class="address-field">
+          <img src="/favicon.svg?v=__BUILD__" alt="" />
+          <input id="search" type="search" placeholder="Search services…  ( / )" autocomplete="off" spellcheck="false" />
+        </div>
+        <button id="goButton" type="button" class="go-button" aria-label="Open first match"><span class="go-arrow">➜</span> Go</button>
       </div>
-      <div class="content">
-        <aside class="start-panel">
-          <div class="user-card">
-            <div id="startAvatar" class="avatar">🦞</div>
-            <div><strong id="startTitle">Administrator</strong><small id="subtitle">Local services</small></div>
-          </div>
-          <p id="startHint" class="hint">Click a shortcut to open the service. Proxied apps stay under this dashboard URL when enabled.</p>
-          <div class="start-personal">
-            <strong>Pinned for this box</strong>
-            <span>LAN services · YAML backed · no mystery ports</span>
-          </div>
-          <p id="authStatus" class="auth-status">Security boundary: local/private network</p>
-          <p id="writeStatus" class="write-status"></p>
+
+      <div class="explorer">
+        <aside class="taskpane">
+          <section class="tp-group">
+            <h3>Server Tasks</h3>
+            <div class="tp-body">
+              <button type="button" class="tp-link" data-cmd="open-manager"><span>🛠️</span>Manage services</button>
+              <button type="button" class="tp-link" data-cmd="open-docker" data-docker><span>🐳</span>Docker containers</button>
+              <button type="button" class="tp-link" data-cmd="refresh-status"><span>🔄</span>Refresh status</button>
+            </div>
+          </section>
+          <section class="tp-group">
+            <h3>Places</h3>
+            <div id="places" class="tp-body"></div>
+          </section>
+          <section class="tp-group tp-details">
+            <h3>Details</h3>
+            <div class="tp-body">
+              <div class="health-meter"><div id="healthBar" class="health-bar"></div></div>
+              <p id="healthText" class="tp-strong">Checking services…</p>
+              <p id="lastCheck" class="tp-muted"></p>
+              <p id="dockerSummary" class="tp-muted" hidden></p>
+              <p id="authStatus" class="tp-muted"></p>
+              <p id="writeStatus" class="tp-muted"></p>
+            </div>
+          </section>
         </aside>
-        <section id="serviceGrid" class="service-grid"></section>
+        <section class="content" aria-live="polite">
+          <div id="serviceGrid" class="service-grid"></div>
+        </section>
       </div>
+
+      <footer class="statusbar">
+        <span id="sbObjects">0 objects</span>
+        <span id="sbOnline"></span>
+        <span id="sbZone" class="sb-zone">🔒 Local intranet</span>
+      </footer>
     </section>
 
-    <section id="manager" class="manager" hidden aria-label="Service manager">
-      <div class="window manager-window">
-        <header class="titlebar">
-          <div class="titlebar-title"><span>🛠️</span><span>Service Manager</span></div>
-          <button id="closeManager" class="titlebar-close" type="button" aria-label="Close">×</button>
-        </header>
-        <div class="manager-body">
-          <section class="service-list-panel">
-            <div class="panel-heading">
-              <strong>Shortcuts</strong>
-              <button id="newService" class="xp-button" type="button">New</button>
-            </div>
-            <div id="adminServiceList" class="admin-service-list"></div>
-          </section>
-          <form id="serviceForm" class="service-form">
-            <label>ID <input name="id" required pattern="[a-z0-9][a-z0-9-]*" maxlength="48" placeholder="metrics" /></label>
-            <label>Name <input name="name" required maxlength="80" placeholder="Grafana" /></label>
-            <label>Description <input name="description" maxlength="180" placeholder="Metrics dashboard" /></label>
-            <label>URL <input name="url" required type="url" placeholder="http://host.docker.internal:3000" /></label>
+    <!-- Service manager -->
+    <section id="win-manager" class="window floating manager-window" data-window="manager" data-title="Service Manager" data-icon="🛠️" hidden aria-label="Service manager">
+      <header class="titlebar">
+        <div class="titlebar-title"><span class="titlebar-emoji">🛠️</span><span>Service Manager</span></div>
+        <div class="window-buttons">
+          <button type="button" class="wb wb-min" data-action="minimize" aria-label="Minimize"></button>
+          <button type="button" class="wb wb-close" data-action="close" aria-label="Close"></button>
+        </div>
+      </header>
+      <div class="manager-body">
+        <section class="service-list-panel">
+          <div class="panel-heading">
+            <strong>Shortcuts</strong>
+            <button id="newService" class="xp-button" type="button">➕ New</button>
+          </div>
+          <input id="managerFilter" class="xp-input" type="search" placeholder="Filter…" />
+          <div id="adminServiceList" class="admin-service-list"></div>
+        </section>
+        <form id="serviceForm" class="service-form" novalidate>
+          <div class="form-preview">
+            <span id="iconPreview" class="icon-preview"></span>
+            <div><strong id="previewName">New shortcut</strong><small id="previewMeta">Fill in the fields below</small></div>
+          </div>
+          <fieldset>
+            <legend>General</legend>
             <div class="form-row">
-              <label>Category <input name="category" maxlength="60" placeholder="Observability" /></label>
-              <label>Icon
-                <select name="icon">
-                  <option>window</option><option>crab</option><option>folder</option><option>chart</option><option>document</option><option>home</option><option>media</option><option>terminal</option><option>lock</option>
-                </select>
-              </label>
+              <label>Name <input name="name" required maxlength="80" placeholder="Jellyfin" /></label>
+              <label>ID <input name="id" required pattern="[a-z0-9][a-z0-9\-]*" maxlength="48" placeholder="jellyfin" /></label>
             </div>
-            <div class="form-row compact-row">
-              <label class="checkbox"><input name="proxy" type="checkbox" /> Proxy under dashboard</label>
-              <label>Proxy path <input name="path" placeholder="/proxy/metrics/" /></label>
+            <label>Description <input name="description" maxlength="180" placeholder="Movies and shows" /></label>
+            <label>URL <input name="url" required type="url" placeholder="http://192.168.1.120:8096" /></label>
+            <div class="form-row">
+              <label>Category <input name="category" maxlength="60" placeholder="Media" list="categoryList" /></label>
+              <label>Icon <input name="icon" maxlength="300" placeholder="jellyfin" list="iconList" /></label>
+            </div>
+            <small class="hint">Icon: a slug from <a href="https://dashboardicons.com" target="_blank" rel="noreferrer">dashboardicons.com</a> (e.g. <code>sonarr</code>), an image URL, or a built-in emoji name. Empty = guess from ID.</small>
+          </fieldset>
+          <fieldset>
+            <legend>Advanced</legend>
+            <div class="form-row">
+              <label>Docker container <input name="container" maxlength="128" placeholder="auto-detect" list="containerList" /></label>
               <label>Status path <input name="statusPath" placeholder="/health (optional)" /></label>
-              <label>Accent <input name="accent" placeholder="#245edb" pattern="#[0-9a-fA-F]{6}" /></label>
             </div>
-            <div class="manager-actions">
-              <button id="saveService" class="xp-button primary" type="submit">Save</button>
-              <button id="deleteService" class="xp-button danger" type="button">Delete</button>
-              <button id="moveUp" class="xp-button" type="button">↑</button>
-              <button id="moveDown" class="xp-button" type="button">↓</button>
-              <span id="formStatus" class="form-status" role="status"></span>
+            <div class="form-row">
+              <label class="checkbox"><input name="proxy" type="checkbox" /> Proxy under dashboard URL</label>
+              <label>Proxy path <input name="path" placeholder="/proxy/jellyfin/" /></label>
             </div>
-          </form>
+            <label class="accent-row">Accent <input name="accent" placeholder="#245edb" pattern="#[0-9a-fA-F]{6}" /><input id="accentPicker" type="color" value="#245edb" aria-label="Pick accent" /></label>
+          </fieldset>
+          <div class="manager-actions">
+            <button id="saveService" class="xp-button primary" type="submit">💾 Save</button>
+            <button id="deleteService" class="xp-button danger" type="button">🗑️ Delete</button>
+            <button id="moveUp" class="xp-button" type="button" title="Move up">▲</button>
+            <button id="moveDown" class="xp-button" type="button" title="Move down">▼</button>
+            <span id="formStatus" class="form-status" role="status"></span>
+          </div>
+        </form>
+      </div>
+      <datalist id="categoryList"></datalist>
+      <datalist id="iconList"></datalist>
+      <datalist id="containerList"></datalist>
+    </section>
+
+    <!-- Docker -->
+    <section id="win-docker" class="window floating docker-window" data-window="docker" data-title="Docker" data-icon="🐳" hidden aria-label="Docker containers">
+      <header class="titlebar">
+        <div class="titlebar-title"><span class="titlebar-emoji">🐳</span><span>Docker containers</span></div>
+        <div class="window-buttons">
+          <button type="button" class="wb wb-min" data-action="minimize" aria-label="Minimize"></button>
+          <button type="button" class="wb wb-close" data-action="close" aria-label="Close"></button>
+        </div>
+      </header>
+      <div class="docker-toolbar">
+        <div class="seg" role="tablist">
+          <button type="button" class="seg-btn active" data-docker-filter="all">All</button>
+          <button type="button" class="seg-btn" data-docker-filter="running">Running</button>
+          <button type="button" class="seg-btn" data-docker-filter="stopped">Stopped</button>
+          <button type="button" class="seg-btn" data-docker-filter="new">Not on dashboard</button>
+        </div>
+        <input id="dockerSearch" class="xp-input" type="search" placeholder="Filter containers…" />
+        <button id="dockerRefresh" type="button" class="xp-button">🔄 Refresh</button>
+      </div>
+      <div id="dockerInfo" class="docker-info"></div>
+      <div class="docker-table-wrap"><table class="docker-table">
+        <thead><tr><th></th><th>Container</th><th>Image</th><th>Ports</th><th>Status</th><th>Dashboard</th></tr></thead>
+        <tbody id="dockerRows"></tbody>
+      </table></div>
+    </section>
+
+    <!-- About -->
+    <section id="win-about" class="window floating about-window" data-window="about" data-title="About" data-icon="ℹ️" hidden aria-label="About">
+      <header class="titlebar">
+        <div class="titlebar-title"><span class="titlebar-emoji">ℹ️</span><span>About XP Server Dashboard</span></div>
+        <div class="window-buttons"><button type="button" class="wb wb-close" data-action="close" aria-label="Close"></button></div>
+      </header>
+      <div class="about-body">
+        <img src="/favicon.svg?v=__BUILD__" alt="" class="about-logo" />
+        <div>
+          <h2>XP Server Dashboard</h2>
+          <p id="aboutVersion"></p>
+          <p>Self-hosted launcher with live status, Docker discovery and a paperclip with opinions.</p>
+          <p><a href="https://github.com/emanuelezanoni/xp-server-dashboard" target="_blank" rel="noreferrer">github.com/emanuelezanoni/xp-server-dashboard</a></p>
+          <h3>Keyboard shortcuts</h3>
+          <ul class="kbd-list">
+            <li><kbd>/</kbd> or <kbd>Ctrl</kbd>+<kbd>K</kbd> search, <kbd>Enter</kbd> opens the first match</li>
+            <li><kbd>R</kbd> refresh status · <kbd>M</kbd> manager · <kbd>D</kbd> Docker</li>
+            <li><kbd>1</kbd>/<kbd>2</kbd>/<kbd>3</kbd> tiles / icons / details · <kbd>Esc</kbd> close</li>
+          </ul>
+          <div class="about-actions"><button type="button" class="xp-button" data-action="close">OK</button></div>
         </div>
       </div>
     </section>
 
+    <!-- Start menu -->
+    <section id="startMenu" class="start-menu" hidden aria-label="Start menu">
+      <header class="sm-header">
+        <div id="startAvatar" class="sm-avatar">📎</div>
+        <strong id="startTitle">Administrator</strong>
+      </header>
+      <div class="sm-body">
+        <div class="sm-left">
+          <div id="smPinned" class="sm-list"></div>
+          <div id="smAll" class="sm-list sm-all" hidden></div>
+          <hr />
+          <button type="button" id="smAllToggle" class="sm-all-toggle"><strong>All Programs</strong> <span class="sm-arrow">▶</span></button>
+        </div>
+        <div class="sm-right">
+          <button type="button" class="sm-item" data-cmd="open-manager"><span>🛠️</span><strong>Service Manager</strong></button>
+          <button type="button" class="sm-item" data-cmd="open-docker" data-docker><span>🐳</span><strong>Docker</strong></button>
+          <hr />
+          <div id="smCategories"></div>
+          <hr />
+          <button type="button" class="sm-item" data-cmd="refresh-status"><span>🔄</span>Refresh status</button>
+          <button type="button" class="sm-item" data-cmd="toggle-clippy"><span>📎</span>Clippy</button>
+          <button type="button" class="sm-item" data-cmd="open-about"><span>❔</span>Help and About</button>
+        </div>
+      </div>
+      <footer class="sm-footer">
+        <button type="button" class="sm-foot" data-cmd="reload-page"><span class="sm-foot-icon logoff">🔑</span>Reload</button>
+        <button type="button" class="sm-foot" data-cmd="minimize-all"><span class="sm-foot-icon off">⏻</span>Show desktop</button>
+      </footer>
+    </section>
+
+    <!-- Clippy -->
     <section id="clippy" class="clippy" aria-label="Clippy helper">
       <div class="bubble">
-        <strong>Clippy</strong>
+        <button type="button" class="bubble-close" data-cmd="toggle-clippy" aria-label="Hide Clippy">×</button>
         <p id="clippyText">It looks like you're trying to avoid memorizing ports. Correct.</p>
+        <div id="clippyActions" class="bubble-actions"></div>
       </div>
       <button class="clip" type="button" aria-label="Ask Clippy"><img id="clippyImage" src="/assets/clippy.png" alt="Clippy" /></button>
     </section>
+
+    <div id="balloon" class="balloon" hidden role="alert">
+      <button type="button" class="balloon-close" aria-label="Dismiss">×</button>
+      <strong id="balloonTitle"></strong>
+      <p id="balloonText"></p>
+    </div>
   </main>
 
   <footer class="taskbar">
-    <button class="start-button" type="button" aria-label="Open shell menu"><span class="start-mark">🦞</span><span id="startButtonLabel">start</span></button>
-    <div id="taskTitle" class="taskbar-item">XP Server Dashboard</div>
-    <time id="clock" class="clock"></time>
+    <button id="startButton" class="start-button" type="button" aria-haspopup="true" aria-controls="startMenu"><span class="start-flag"><i></i><i></i><i></i><i></i></span><span id="startButtonLabel">start</span></button>
+    <div id="taskButtons" class="task-buttons"></div>
+    <div class="tray">
+      <button id="trayHealth" type="button" class="tray-icon" title="Service health">🟢</button>
+      <button id="trayDocker" type="button" class="tray-icon" title="Docker" data-cmd="open-docker" data-docker hidden>🐳</button>
+      <time id="clock" class="clock"></time>
+    </div>
   </footer>
 
-  <script src="/app.js" type="module"></script>
+  <script src="/app.js?v=__BUILD__" type="module"></script>
 </body>
 </html>

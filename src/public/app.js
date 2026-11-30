@@ -1,186 +1,828 @@
-const iconMap = {
-  crab: '🦞', folder: '📁', chart: '📊', document: '📄', window: '🪟', home: '🏠', media: '🎛️', terminal: '💾', lock: '🔐'
+// XP Server Dashboard front-end: one module, no framework, no build step.
+
+const EMOJI = {
+  crab: '🦞', folder: '📁', chart: '📊', document: '📄', window: '🪟', home: '🏠', media: '🎬', terminal: '💾', lock: '🔐',
+  clip: '📎', globe: '🌐', music: '🎵', photo: '🖼️', download: '⬇️', shield: '🛡️', bell: '🔔', tasks: '✅', mail: '✉️', cloud: '☁️', game: '🎮',
+};
+const PREFS_KEY = 'xp-dashboard:prefs';
+const defaults = { view: 'tiles', group: true, downFirst: false, clippy: true, wallpaper: null };
+const prefs = { ...defaults, ...safeJson(localStorage.getItem(PREFS_KEY)) };
+
+const state = {
+  config: null,
+  services: [],
+  status: {},
+  statusCheckedAt: null,
+  category: 'All',
+  query: '',
+  admin: [],
+  selectedId: null,
+  writesEnabled: false,
+  dockerEnabled: false,
+  docker: null,
+  dockerFilter: 'all',
+  saving: false,
+  failedIcons: new Set(),
+  firstStatus: true,
+  prefill: null,
 };
 
-const state = { status: {}, services: [], activeCategory: 'All', admin: [], selectedId: null, writesEnabled: false, saving: false };
+const $ = (selector, root = document) => root.querySelector(selector);
+const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+const el = {
+  title: $('#title'), grid: $('#serviceGrid'), places: $('#places'), search: $('#search'),
+  healthBar: $('#healthBar'), healthText: $('#healthText'), lastCheck: $('#lastCheck'), dockerSummary: $('#dockerSummary'),
+  authStatus: $('#authStatus'), writeStatus: $('#writeStatus'), sbObjects: $('#sbObjects'), sbOnline: $('#sbOnline'),
+  clippy: $('#clippy'), clippyText: $('#clippyText'), clippyActions: $('#clippyActions'), clippyImage: $('#clippyImage'),
+  startMenu: $('#startMenu'), startButton: $('#startButton'), taskButtons: $('#taskButtons'), clock: $('#clock'),
+  trayHealth: $('#trayHealth'), trayDocker: $('#trayDocker'), balloon: $('#balloon'),
+  form: $('#serviceForm'), adminList: $('#adminServiceList'), formStatus: $('#formStatus'), managerFilter: $('#managerFilter'),
+  dockerRows: $('#dockerRows'), dockerInfo: $('#dockerInfo'), dockerSearch: $('#dockerSearch'),
+};
 
-const $ = (selector) => document.querySelector(selector);
-const titleEl = $('#title');
-const subtitleEl = $('#subtitle');
-const gridEl = $('#serviceGrid');
-const categoriesEl = $('#categories');
-const allButton = $('#allButton');
-const clippy = $('#clippy');
-const clippyText = $('#clippyText');
-const clippyImage = $('#clippyImage');
-const startAvatarEl = $('#startAvatar');
-const startTitleEl = $('#startTitle');
-const startHintEl = $('#startHint');
-const startButtonLabelEl = $('#startButtonLabel');
-const taskTitleEl = $('#taskTitle');
-const clockEl = $('#clock');
-const authStatusEl = $('#authStatus');
-const writeStatusEl = $('#writeStatus');
-const manager = $('#manager');
-const serviceForm = $('#serviceForm');
-const adminServiceList = $('#adminServiceList');
-const formStatus = $('#formStatus');
+/* ---------------------------------------------------------------- helpers */
+
+function safeJson(text) { try { return JSON.parse(text) || {}; } catch { return {}; } }
+function savePrefs() { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); }
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>'"`]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;', '`': '&#96;' }[char]));
+}
+const attr = escapeHtml;
+
+async function api(url, options = {}) {
+  const response = await fetch(url, { ...options, headers: { 'Content-Type': 'application/json', ...(options.headers || {}) } });
+  const type = response.headers.get('content-type') || '';
+  const body = type.includes('application/json') ? await response.json() : await response.text();
+  if (!response.ok) throw new Error(typeof body === 'string' ? body : body.error || `HTTP ${response.status}`);
+  return body;
+}
+
+function timeAgo(ts) {
+  if (!ts) return 'never';
+  const s = Math.max(0, Math.round((Date.now() - ts) / 1000));
+  if (s < 10) return 'just now';
+  if (s < 60) return `${s} s ago`;
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  return h < 48 ? `${h} h ago` : `${Math.round(h / 24)} d ago`;
+}
+
+function bytes(n) {
+  if (!n) return '';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0;
+  while (n >= 1024 && i < units.length - 1) { n /= 1024; i += 1; }
+  return `${n.toFixed(i > 2 ? 1 : 0)} ${units[i]}`;
+}
+
+/* ---------------------------------------------------------------- icons */
+
+// Icon resolution: URL/path → as is; emoji keyword → try a logo named after the service id first; anything else → logo slug.
+function iconSources(service) {
+  const icon = service.icon || '';
+  if (/^(https?:)?\//.test(icon)) return { src: icon, emoji: EMOJI.window };
+  if (EMOJI[icon]) return { src: `/icons/${encodeURIComponent(service.id)}`, emoji: EMOJI[icon] };
+  return { src: `/icons/${encodeURIComponent(icon || service.id)}`, emoji: EMOJI.window };
+}
+
+function iconHtml(service, cls = 'svc-icon') {
+  const { src, emoji } = iconSources(service);
+  if (!src || state.failedIcons.has(src)) return `<span class="${cls} emoji" aria-hidden="true">${emoji}</span>`;
+  return `<span class="${cls}" aria-hidden="true"><img src="${attr(src)}" alt="" loading="lazy" data-emoji="${attr(emoji)}" /></span>`;
+}
+
+// One capturing listener swaps any broken logo for its emoji and remembers the miss.
+document.addEventListener('error', (event) => {
+  const img = event.target;
+  if (!(img instanceof HTMLImageElement) || !img.dataset.emoji) return;
+  state.failedIcons.add(img.getAttribute('src'));
+  const span = img.parentElement;
+  span.classList.add('emoji');
+  span.textContent = img.dataset.emoji;
+}, true);
+
+/* ---------------------------------------------------------------- status helpers */
+
+function statusOf(id) {
+  const entry = state.status[id] || {};
+  const container = entry.container;
+  let level = entry.state || 'unknown';
+  if (container && container.state !== 'running') level = 'down';
+  else if (container?.health === 'unhealthy' && level === 'up') level = 'warn';
+  return { level, entry, container };
+}
+
+function statusLabel(id) {
+  const { level, entry, container } = statusOf(id);
+  const parts = [];
+  if (level === 'up') parts.push(entry.ms != null ? `Online · ${entry.ms} ms` : 'Online');
+  else if (level === 'warn') parts.push('Unhealthy');
+  else if (level === 'down') parts.push(container && container.state !== 'running' ? `Container ${container.state}` : 'Offline');
+  else parts.push('Checking…');
+  return parts.join(' · ');
+}
+
+function statusTitle(id) {
+  const { entry, container } = statusOf(id);
+  const lines = [];
+  if (entry.state) lines.push(`HTTP probe: ${entry.state}${entry.code ? ` (${entry.code})` : ''}${entry.error ? ` · ${entry.error}` : ''}${entry.ms != null ? ` · ${entry.ms} ms` : ''}`);
+  if (container) lines.push(`Container: ${container.state}${container.health ? ` (${container.health})` : ''}`);
+  if (entry.checkedAt) lines.push(`Checked ${timeAgo(entry.checkedAt)}`);
+  return lines.join('\n') || 'Not checked yet';
+}
+
+/* ---------------------------------------------------------------- render: services */
+
+function visibleServices() {
+  const q = state.query.trim().toLowerCase();
+  let list = state.services.filter((service) => state.category === 'All' || (service.category || 'Services') === state.category);
+  if (q) {
+    const terms = q.split(/\s+/);
+    list = list.filter((service) => {
+      const hay = `${service.name} ${service.id} ${service.description || ''} ${service.category || ''}`.toLowerCase();
+      return terms.every((term) => hay.includes(term));
+    });
+  }
+  if (prefs.downFirst) {
+    const rank = { down: 0, warn: 1, unknown: 2, up: 3 };
+    list = list.map((service, i) => [service, i]).sort((a, b) => (rank[statusOf(a[0].id).level] - rank[statusOf(b[0].id).level]) || a[1] - b[1]).map(([service]) => service);
+  }
+  return list;
+}
 
 function serviceHref(service) {
   return service.proxy ? service.path : `/go/${encodeURIComponent(service.id)}`;
 }
 
-function statusOf(id) {
-  return state.status[id]?.state || 'unknown';
+function tileHtml(service) {
+  const { level } = statusOf(service.id);
+  const target = service.proxy ? '' : ' target="_blank" rel="noreferrer"';
+  return `
+    <a class="tile" data-id="${attr(service.id)}" data-level="${attr(level)}" href="${attr(serviceHref(service))}"${target} style="--accent:${attr(service.accent || '#245edb')}">
+      ${iconHtml(service)}
+      <span class="tile-text">
+        <span class="tile-name">${escapeHtml(service.name)}</span>
+        <span class="tile-desc">${escapeHtml(service.description || service.category || '')}</span>
+        <span class="tile-status" title="${attr(statusTitle(service.id))}"><i class="dot ${attr(level)}"></i><span>${escapeHtml(statusLabel(service.id))}</span></span>
+      </span>
+      ${service.proxy ? '<span class="tile-badge" title="Served under the dashboard URL">proxied</span>' : ''}
+    </a>`;
+}
+
+function detailsHtml(list) {
+  return `
+    <table class="details-table">
+      <thead><tr><th>Name</th><th>Description</th><th>Category</th><th>Status</th><th>Latency</th><th>Type</th></tr></thead>
+      <tbody>${list.map((service) => {
+        const { level, entry } = statusOf(service.id);
+        const target = service.proxy ? '' : ' target="_blank" rel="noreferrer"';
+        return `<tr data-id="${attr(service.id)}" data-level="${attr(level)}">
+          <td><a href="${attr(serviceHref(service))}"${target}>${iconHtml(service, 'svc-icon small')}${escapeHtml(service.name)}</a></td>
+          <td>${escapeHtml(service.description || '')}</td>
+          <td>${escapeHtml(service.category || 'Services')}</td>
+          <td class="td-status" title="${attr(statusTitle(service.id))}"><i class="dot ${attr(level)}"></i>${escapeHtml(statusLabel(service.id).split(' · ')[0])}</td>
+          <td class="td-ms">${entry.ms != null && level !== 'down' ? `${entry.ms} ms` : '—'}</td>
+          <td>${service.proxy ? 'Proxied' : 'Link'}</td>
+        </tr>`;
+      }).join('')}</tbody>
+    </table>`;
+}
+
+function renderServices() {
+  const list = visibleServices();
+  document.body.dataset.view = prefs.view;
+  if (!list.length) {
+    el.grid.innerHTML = state.query
+      ? `<div class="empty-state"><span class="empty-icon">🔍</span><strong>No results for “${escapeHtml(state.query)}”.</strong><span>Clippy searched everywhere. Even behind the sofa.</span></div>`
+      : '<div class="empty-state"><span class="empty-icon">📭</span><strong>No shortcuts here.</strong><span>Add one from the Service Manager, or adopt a container from the Docker window.</span></div>';
+  } else if (prefs.view === 'details') {
+    el.grid.innerHTML = detailsHtml(list);
+  } else if (prefs.group && state.category === 'All' && !state.query && !prefs.downFirst) {
+    const groups = new Map();
+    for (const service of list) {
+      const key = service.category || 'Services';
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(service);
+    }
+    el.grid.innerHTML = [...groups].map(([name, items]) => `
+      <section class="group">
+        <h2 class="group-title"><span>${escapeHtml(name)}</span><small>${items.length}</small></h2>
+        <div class="tiles">${items.map(tileHtml).join('')}</div>
+      </section>`).join('');
+  } else {
+    el.grid.innerHTML = `<div class="tiles">${list.map(tileHtml).join('')}</div>`;
+  }
+  el.sbObjects.textContent = `${list.length} object${list.length === 1 ? '' : 's'}${list.length !== state.services.length ? ` (of ${state.services.length})` : ''}`;
+}
+
+// Status ticks update the dots in place: no flicker, focus and hover survive.
+function patchStatus() {
+  if (prefs.downFirst) return renderServices();
+  for (const node of $$('[data-id]', el.grid)) {
+    const id = node.dataset.id;
+    const { level, entry } = statusOf(id);
+    node.dataset.level = level;
+    const status = $('.tile-status, .td-status', node);
+    if (!status) continue;
+    status.title = statusTitle(id);
+    $('.dot', status).className = `dot ${level}`;
+    if (status.classList.contains('td-status')) {
+      status.lastChild.textContent = statusLabel(id).split(' · ')[0];
+      const ms = $('.td-ms', node);
+      if (ms) ms.textContent = entry.ms != null && level !== 'down' ? `${entry.ms} ms` : '—';
+    } else {
+      $('span', status).textContent = statusLabel(id);
+    }
+  }
+}
+
+function renderPlaces() {
+  const counts = new Map();
+  for (const service of state.services) {
+    const key = service.category || 'Services';
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  const down = (key) => state.services.filter((s) => (key === 'All' || (s.category || 'Services') === key) && statusOf(s.id).level === 'down').length;
+  const entries = [['All', state.services.length], ...[...counts].sort((a, b) => a[0].localeCompare(b[0]))];
+  el.places.innerHTML = entries.map(([name, count]) => {
+    const d = down(name);
+    return `<button type="button" class="tp-link place ${state.category === name ? 'active' : ''}" data-category="${attr(name)}">
+      <span>${name === 'All' ? '🗂️' : '📁'}</span>${escapeHtml(name === 'All' ? 'All services' : name)}
+      <em>${d ? `<b class="down-count" title="${d} offline">${d}</b>` : ''}${count}</em>
+    </button>`;
+  }).join('');
+  $('#smCategories').innerHTML = entries.slice(1).map(([name, count]) => `
+    <button type="button" class="sm-item" data-category="${attr(name)}"><span>📁</span>${escapeHtml(name)} <em>${count}</em></button>`).join('');
+}
+
+function renderHealth() {
+  const ids = state.services.map((s) => s.id);
+  const levels = ids.map((id) => statusOf(id).level);
+  const up = levels.filter((l) => l === 'up').length;
+  const down = levels.filter((l) => l === 'down').length;
+  const warn = levels.filter((l) => l === 'warn').length;
+  const known = levels.filter((l) => l !== 'unknown').length;
+  const pct = ids.length ? Math.round((up / ids.length) * 100) : 0;
+  el.healthBar.style.width = `${known ? pct : 0}%`;
+  el.healthBar.dataset.level = down ? 'down' : warn ? 'warn' : 'up';
+  if (!known) {
+    el.healthText.textContent = 'Checking services…';
+  } else {
+    el.healthText.textContent = `${up}/${ids.length} online${down ? ` · ${down} offline` : ''}${warn ? ` · ${warn} unhealthy` : ''}`;
+  }
+  el.lastCheck.textContent = state.statusCheckedAt ? `Last check: ${timeAgo(state.statusCheckedAt)}` : '';
+  el.sbOnline.textContent = known ? `${up} online${down ? `, ${down} offline` : ''}` : '';
+  el.trayHealth.textContent = !known ? '⚪' : down ? '🔴' : warn ? '🟡' : '🟢';
+  el.trayHealth.title = el.healthText.textContent;
+  document.title = `${down ? `(${down}) ` : ''}${state.config?.title || 'XP Server Dashboard'}`;
+}
+
+function renderStartMenu() {
+  const pinned = state.services.slice(0, 8);
+  const item = (service) => `<a class="sm-item" href="${attr(serviceHref(service))}" ${service.proxy ? '' : 'target="_blank" rel="noreferrer"'}>${iconHtml(service, 'svc-icon small')}<span><strong>${escapeHtml(service.name)}</strong><small>${escapeHtml(service.description || '')}</small></span><i class="dot ${statusOf(service.id).level}"></i></a>`;
+  $('#smPinned').innerHTML = pinned.map(item).join('');
+  const groups = new Map();
+  for (const service of state.services) {
+    const key = service.category || 'Services';
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(service);
+  }
+  $('#smAll').innerHTML = [...groups].map(([name, items]) => `<div class="sm-group-title">${escapeHtml(name)}</div>${items.map(item).join('')}`).join('');
+}
+
+function renderAll() {
+  renderPlaces();
+  renderServices();
+  renderHealth();
+  renderStartMenu();
+  renderMenuChecks();
+}
+
+/* ---------------------------------------------------------------- data loading */
+
+async function loadConfig() {
+  const config = await api('/api/config');
+  state.config = config;
+  state.services = config.services || [];
+  state.writesEnabled = Boolean(config.writesEnabled);
+  state.dockerEnabled = Boolean(config.dockerEnabled);
+  const theme = config.theme || {};
+  el.title.textContent = config.title;
+  document.body.dataset.wallpaper = prefs.wallpaper || theme.wallpaper || 'bliss';
+  el.clippyImage.src = theme.clippyImage || '/assets/clippy.png';
+  $('#startAvatar').textContent = theme.startAvatar || '📎';
+  $('#startTitle').textContent = theme.startTitle || 'Administrator';
+  $('#startButtonLabel').textContent = theme.startButton || 'start';
+  $('#win-main').dataset.title = theme.taskTitle || config.title;
+  el.authStatus.textContent = config.authEnabled ? '🔒 Protected by sign-in' : '⚠️ No sign-in: keep this on a private network';
+  el.writeStatus.textContent = state.writesEnabled
+    ? '✏️ Live editing on (YAML backups on every save)'
+    : config.configWritable === false ? '🔏 Config is read-only for the server' : '🔏 Editing locked until auth is configured';
+  $('#aboutVersion').textContent = `Version ${config.version || '?'} · build ${config.build || 'dev'} · running since ${config.startedAt ? new Date(config.startedAt).toLocaleString() : '?'}`;
+  $$('[data-docker]').forEach((node) => { node.hidden = !state.dockerEnabled; });
+  $$('[data-admin]').forEach((node) => { node.disabled = !state.writesEnabled; });
+  if (theme.clippy === false) prefs.clippy = false;
+  el.clippy.hidden = !prefs.clippy;
+  $('#categoryList').innerHTML = [...new Set(state.services.map((s) => s.category || 'Services'))].map((c) => `<option value="${attr(c)}"></option>`).join('');
+  $('#iconList').innerHTML = Object.keys(EMOJI).map((k) => `<option value="${attr(k)}">${EMOJI[k]} built-in</option>`).join('');
+  if (!state.services.some((s) => (s.category || 'Services') === state.category)) state.category = 'All';
+  renderAll();
+  renderTaskButtons();
 }
 
 async function loadStatus() {
   try {
     const result = await api('/api/status');
+    const previous = state.status;
     state.status = result.status || {};
-    renderServices();
+    state.statusCheckedAt = result.checkedAt || Date.now();
+    if (!state.firstStatus) notifyTransitions(previous, state.status);
+    else if (result.checkedAt) {
+      state.firstStatus = false;
+      greetWithStatus();
+    }
+    patchStatus();
+    renderPlaces();
+    renderHealth();
+    renderStartMenu();
   } catch {
     // Status is decorative; keep the last known dots.
   }
 }
 
-function renderEmptyState(visible) {
-  if (visible.length) return '';
-  return '<div class="empty-state"><strong>No shortcuts here.</strong><span>Clippy ate the YAML, or this category is empty.</span></div>';
+async function loadDocker(fresh = false) {
+  if (!state.dockerEnabled) return null;
+  try {
+    state.docker = await api(`/api/admin/docker${fresh ? '?fresh=1' : ''}`);
+  } catch (error) {
+    state.docker = { enabled: true, error: error.message, containers: [] };
+  }
+  const running = state.docker.containers.filter((c) => c.state === 'running').length;
+  const unlisted = state.docker.containers.filter((c) => c.suggestion && c.state === 'running' && c.ports.length).length;
+  el.dockerSummary.hidden = false;
+  el.dockerSummary.textContent = state.docker.error
+    ? `🐳 Docker: ${state.docker.error}`
+    : `🐳 ${running}/${state.docker.containers.length} containers running${unlisted ? ` · ${unlisted} not on the dashboard` : ''}`;
+  el.trayDocker.hidden = false;
+  el.trayDocker.title = el.dockerSummary.textContent;
+  $('#containerList').innerHTML = state.docker.containers.map((c) => `<option value="${attr(c.name)}">${attr(c.image)}</option>`).join('');
+  if (isOpen('docker')) renderDocker();
+  return state.docker;
 }
 
-function renderServices() {
-  const visible = state.activeCategory === 'All'
-    ? state.services
-    : state.services.filter((service) => service.category === state.activeCategory);
+/* ---------------------------------------------------------------- notifications + clippy */
 
-  gridEl.innerHTML = visible.map((service) => `
-    <a class="shortcut" href="${escapeAttr(serviceHref(service))}" ${service.proxy ? '' : 'target="_blank" rel="noreferrer"'} style="--accent:${escapeAttr(service.accent || '#245edb')}">
-      <span class="shortcut-icon">${iconMap[service.icon] || iconMap.window}</span>
-      <span class="shortcut-name">${escapeHtml(service.name)}</span>
-      <small>${escapeHtml(service.description || service.category || '')}</small>
-      <em>${service.proxy ? 'proxied' : 'launcher'}</em>
-      <i class="status-dot ${escapeAttr(statusOf(service.id))}" title="${escapeAttr(statusOf(service.id))}" aria-label="status: ${escapeAttr(statusOf(service.id))}"></i>
-    </a>
-  `).join('') || renderEmptyState(visible);
+function notifyTransitions(previous, next) {
+  const changes = [];
+  for (const service of state.services) {
+    const before = previous[service.id]?.state;
+    const after = next[service.id]?.state;
+    if (before && after && before !== after && before !== 'unknown' && after !== 'unknown') changes.push([service, after]);
+  }
+  if (!changes.length) return;
+  const downs = changes.filter(([, s]) => s === 'down').map(([service]) => service.name);
+  const ups = changes.filter(([, s]) => s === 'up').map(([service]) => service.name);
+  if (downs.length) balloon('Service offline', `${downs.join(', ')} stopped answering.`, 'down');
+  else balloon('Service back online', `${ups.join(', ')} is reachable again.`, 'up');
+  if (downs.length) clippySay(`It looks like ${downs[0]} just went down. Would you like help panicking?`, [['Show problems', 'show-problems']]);
 }
 
-function renderCategories() {
-  const categories = [...new Set(state.services.map((service) => service.category || 'Services'))].sort();
-  categoriesEl.innerHTML = categories.map((category) => `
-    <button class="xp-button" type="button" data-category="${escapeAttr(category)}">${escapeHtml(category)}</button>
-  `).join('');
+let balloonTimer = null;
+function balloon(title, text, level = 'info') {
+  $('#balloonTitle').textContent = title;
+  $('#balloonText').textContent = text;
+  el.balloon.dataset.level = level;
+  el.balloon.hidden = false;
+  clearTimeout(balloonTimer);
+  balloonTimer = setTimeout(() => { el.balloon.hidden = true; }, 9000);
+}
 
-  categoriesEl.querySelectorAll('button').forEach((button) => {
-    button.addEventListener('click', () => setCategory(button.dataset.category));
+const TIPS = [
+  'Press / to search. Enter opens the first match. Your mouse can rest.',
+  'View → Details gives you a table with latencies. Very corporate. Very XP.',
+  'Icons come from dashboardicons.com: set the icon field to a slug like “sonarr”.',
+  'The Docker window lists containers that are not on the dashboard yet. One click adopts them.',
+  'Saving in the Service Manager makes a YAML backup first. Undo by archaeology.',
+  'Problems first (View menu) floats offline services to the top.',
+  'It looks like you are hovering over a paperclip. Bold choice.',
+];
+let tipIndex = 0;
+
+function clippySay(text, actions = []) {
+  el.clippyText.textContent = text;
+  el.clippyActions.innerHTML = actions.map(([label, cmd]) => `<button type="button" class="xp-button small" data-cmd="${attr(cmd)}">${escapeHtml(label)}</button>`).join('');
+  el.clippy.classList.remove('wiggle');
+  void el.clippy.offsetWidth;
+  el.clippy.classList.add('wiggle');
+}
+
+function greetWithStatus() {
+  const down = state.services.filter((s) => statusOf(s.id).level === 'down');
+  if (down.length === 1) clippySay(`It looks like ${down[0].name} is not answering. Everything else is fine. Probably.`, [['Show it', 'show-problems']]);
+  else if (down.length > 1) clippySay(`It looks like ${down.length} services are down. Would you like to see them?`, [['Show problems', 'show-problems']]);
+  else if (state.services.length) clippySay(`All ${state.services.length} services are up. Suspicious. Enjoy it while it lasts.`);
+}
+
+/* ---------------------------------------------------------------- window manager */
+
+let zTop = 10;
+const windows = () => $$('[data-window]');
+const win = (id) => $(`[data-window="${id}"]`);
+const isOpen = (id) => !win(id).hidden;
+
+function openWindow(id) {
+  const node = win(id);
+  const wasHidden = node.hidden;
+  node.hidden = false;
+  node.classList.remove('minimized');
+  node.dataset.open = 'true';
+  if (wasHidden && node.classList.contains('floating') && !node.dataset.moved) centerWindow(node);
+  focusWindow(id);
+  renderTaskButtons();
+}
+
+function closeWindow(id) {
+  const node = win(id);
+  if (id === 'main') return minimizeWindow(id);
+  node.hidden = true;
+  delete node.dataset.open;
+  renderTaskButtons();
+}
+
+function minimizeWindow(id) {
+  const node = win(id);
+  node.classList.add('minimized');
+  node.classList.remove('focused');
+  renderTaskButtons();
+}
+
+function focusWindow(id) {
+  windows().forEach((node) => node.classList.toggle('focused', node.dataset.window === id));
+  win(id).style.zIndex = String(++zTop);
+  renderTaskButtons();
+}
+
+function centerWindow(node) {
+  node.style.left = '';
+  node.style.top = '';
+}
+
+function renderTaskButtons() {
+  el.taskButtons.innerHTML = windows()
+    .filter((node) => node.dataset.window === 'main' || node.dataset.open)
+    .map((node) => {
+      const icon = node.dataset.icon || '';
+      const iconHtml = icon.startsWith('/') ? `<img src="${attr(icon)}" alt="" />` : `<span>${escapeHtml(icon)}</span>`;
+      const active = node.classList.contains('focused') && !node.classList.contains('minimized');
+      return `<button type="button" class="task-button ${active ? 'active' : ''}" data-task="${attr(node.dataset.window)}">${iconHtml}<span class="task-label">${escapeHtml(node.dataset.title)}</span></button>`;
+    }).join('');
+}
+
+el.taskButtons.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-task]');
+  if (!button) return;
+  const id = button.dataset.task;
+  const node = win(id);
+  if (node.classList.contains('minimized') || node.hidden) openWindow(id);
+  else if (node.classList.contains('focused')) minimizeWindow(id);
+  else focusWindow(id);
+});
+
+document.addEventListener('pointerdown', (event) => {
+  const node = event.target.closest('[data-window]');
+  if (node && !node.classList.contains('focused')) focusWindow(node.dataset.window);
+}, true);
+
+document.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-action]');
+  if (!button) return;
+  const id = button.closest('[data-window]')?.dataset.window;
+  if (!id) return;
+  const action = button.dataset.action;
+  if (action === 'close') closeWindow(id);
+  else if (action === 'minimize') minimizeWindow(id);
+  else if (action === 'maximize') win(id).classList.toggle('maximized');
+});
+
+// Drag floating windows by their title bar (mouse/pen only; touch keeps scrolling).
+document.addEventListener('pointerdown', (event) => {
+  const bar = event.target.closest('.floating .titlebar');
+  if (!bar || event.target.closest('button') || event.pointerType === 'touch' || window.innerWidth < 760) return;
+  const node = bar.closest('.floating');
+  const rect = node.getBoundingClientRect();
+  const dx = event.clientX - rect.left;
+  const dy = event.clientY - rect.top;
+  node.style.left = `${rect.left}px`;
+  node.style.top = `${rect.top}px`;
+  node.dataset.moved = 'true';
+  node.classList.add('dragging');
+  const move = (e) => {
+    node.style.left = `${Math.min(window.innerWidth - 80, Math.max(-rect.width + 120, e.clientX - dx))}px`;
+    node.style.top = `${Math.min(window.innerHeight - 80, Math.max(0, e.clientY - dy))}px`;
+  };
+  const up = () => {
+    node.classList.remove('dragging');
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', up);
+  };
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', up);
+});
+
+$('#win-main .titlebar').addEventListener('dblclick', (event) => {
+  if (!event.target.closest('button')) win('main').classList.toggle('maximized');
+});
+
+/* ---------------------------------------------------------------- menus + start menu */
+
+function closeMenus() {
+  $$('.menu.open').forEach((menu) => menu.classList.remove('open'));
+}
+
+document.addEventListener('click', (event) => {
+  const label = event.target.closest('.menu-label');
+  if (label) {
+    const menu = label.parentElement;
+    const wasOpen = menu.classList.contains('open');
+    closeMenus();
+    if (!wasOpen) menu.classList.add('open');
+    return;
+  }
+  if (!event.target.closest('.menu-pop')) closeMenus();
+  if (!el.startMenu.hidden && !event.target.closest('#startMenu') && !event.target.closest('#startButton')) toggleStart(false);
+});
+
+$('.menubar').addEventListener('mouseover', (event) => {
+  const menu = event.target.closest('.menu');
+  if (menu && $('.menu.open') && !menu.classList.contains('open')) { closeMenus(); menu.classList.add('open'); }
+});
+
+function renderMenuChecks() {
+  $$('[data-check]').forEach((node) => {
+    const [key, value] = node.dataset.check.split(':');
+    const current = key === 'wallpaper' ? document.body.dataset.wallpaper : prefs[key];
+    node.classList.toggle('checked', value === undefined ? Boolean(current) : current === value);
   });
 }
 
-function renderAdminList() {
-  adminServiceList.innerHTML = state.admin.map((service) => `
-    <button class="admin-service ${service.id === state.selectedId ? 'selected' : ''}" type="button" data-id="${escapeAttr(service.id)}">
-      <span>${iconMap[service.icon] || iconMap.window}</span>
-      <strong>${escapeHtml(service.name)}</strong>
-      <small>${escapeHtml(service.id)} · ${service.proxy ? 'proxied' : 'launcher'}</small>
-    </button>
-  `).join('');
-  adminServiceList.querySelectorAll('button').forEach((button) => button.addEventListener('click', () => selectService(button.dataset.id)));
+function toggleStart(force) {
+  const open = force ?? el.startMenu.hidden;
+  el.startMenu.hidden = !open;
+  el.startButton.classList.toggle('pressed', open);
+  if (open) {
+    $('#smAll').hidden = true;
+    $('#smPinned').hidden = false;
+    $('#smAllToggle').classList.remove('open');
+  }
 }
 
-function selectService(id) {
-  state.selectedId = id;
-  const service = state.admin.find((item) => item.id === id) || blankService();
-  for (const [key, value] of Object.entries(service)) {
-    const field = serviceForm.elements[key];
-    if (!field) continue;
-    if (field.type === 'checkbox') field.checked = Boolean(value);
-    else field.value = value ?? '';
-  }
-  serviceForm.querySelectorAll('input, select, button').forEach((el) => { el.disabled = !state.writesEnabled || state.saving; });
-  serviceForm.elements.id.disabled = !state.writesEnabled || state.saving || Boolean(id);
-  $('#deleteService').disabled = !state.writesEnabled || state.saving || !id;
-  $('#moveUp').disabled = !state.writesEnabled || state.saving || !id;
-  $('#moveDown').disabled = !state.writesEnabled || state.saving || !id;
-  renderAdminList();
-  setFormStatus(state.writesEnabled ? '' : 'Read-only mode: set Basic auth to edit.');
+el.startButton.addEventListener('click', () => toggleStart());
+$('#smAllToggle').addEventListener('click', () => {
+  const showAll = $('#smAll').hidden;
+  $('#smAll').hidden = !showAll;
+  $('#smPinned').hidden = showAll;
+  $('#smAllToggle').classList.toggle('open', showAll);
+});
+el.startMenu.addEventListener('click', (event) => {
+  if (event.target.closest('a.sm-item, [data-cmd], [data-category]')) setTimeout(() => toggleStart(false), 0);
+});
+
+/* ---------------------------------------------------------------- commands */
+
+const commands = {
+  'refresh-status': async () => {
+    el.trayHealth.textContent = '⏳';
+    await api('/api/status/refresh', { method: 'POST' }).catch(() => {});
+    await Promise.all([loadStatus(), loadDocker(true)]);
+    balloon('Status refreshed', el.healthText.textContent, 'info');
+  },
+  'reload-config': async () => {
+    try {
+      const result = await api('/api/reload', { method: 'POST' });
+      await loadConfig();
+      balloon('Config reloaded', `${result.services} services loaded from disk.`, 'info');
+    } catch (error) { balloon('Reload failed', error.message, 'down'); }
+  },
+  'open-manager': () => openManager(),
+  'open-docker': () => openDocker(),
+  'open-about': () => openWindow('about'),
+  shortcuts: () => openWindow('about'),
+  'view-tiles': () => setView('tiles'),
+  'view-icons': () => setView('icons'),
+  'view-details': () => setView('details'),
+  'toggle-group': () => { prefs.group = !prefs.group; savePrefs(); renderAll(); },
+  'toggle-down-first': () => { prefs.downFirst = !prefs.downFirst; savePrefs(); renderAll(); },
+  'toggle-clippy': () => {
+    prefs.clippy = !prefs.clippy;
+    savePrefs();
+    el.clippy.hidden = !prefs.clippy;
+    renderMenuChecks();
+    if (prefs.clippy) clippySay('I’m back. Did you miss me? Don’t answer that.');
+  },
+  'show-problems': () => {
+    prefs.downFirst = true;
+    savePrefs();
+    setCategory('All');
+    openWindow('main');
+  },
+  'reload-page': () => location.reload(),
+  'minimize-all': () => windows().forEach((node) => { if (!node.hidden) minimizeWindow(node.dataset.window); }),
+};
+for (const name of ['bliss', 'autumn', 'midnight', 'classic']) {
+  commands[`wallpaper-${name}`] = () => { prefs.wallpaper = name; savePrefs(); document.body.dataset.wallpaper = name; renderMenuChecks(); };
 }
+
+document.addEventListener('click', (event) => {
+  const trigger = event.target.closest('[data-cmd]');
+  if (trigger && !trigger.disabled) {
+    closeMenus();
+    commands[trigger.dataset.cmd]?.();
+    return;
+  }
+  const place = event.target.closest('[data-category]');
+  if (place && !place.closest('#manager')) setCategory(place.dataset.category);
+});
+
+function setView(view) {
+  prefs.view = view;
+  savePrefs();
+  renderServices();
+  renderMenuChecks();
+}
+
+function setCategory(category) {
+  state.category = category;
+  renderPlaces();
+  renderServices();
+  openWindow('main');
+}
+
+/* ---------------------------------------------------------------- search + keyboard */
+
+el.search.addEventListener('input', () => {
+  state.query = el.search.value;
+  renderServices();
+});
+el.search.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') openFirstMatch();
+  if (event.key === 'Escape') { el.search.value = ''; state.query = ''; renderServices(); el.search.blur(); }
+});
+$('#goButton').addEventListener('click', openFirstMatch);
+
+function openFirstMatch() {
+  const first = $('a.tile, .details-table a', el.grid);
+  if (first) first.click();
+}
+
+document.addEventListener('keydown', (event) => {
+  const typing = event.target.closest('input, textarea, select, [contenteditable]');
+  if ((event.key === '/' && !typing) || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k')) {
+    event.preventDefault();
+    openWindow('main');
+    el.search.focus();
+    el.search.select();
+    return;
+  }
+  if (event.key === 'Escape') {
+    if (!el.startMenu.hidden) return toggleStart(false);
+    if ($('.menu.open')) return closeMenus();
+    const top = windows().filter((n) => n.classList.contains('floating') && !n.hidden && !n.classList.contains('minimized'))
+      .sort((a, b) => Number(b.style.zIndex || 0) - Number(a.style.zIndex || 0))[0];
+    if (top) closeWindow(top.dataset.window);
+    return;
+  }
+  if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
+  const key = event.key.toLowerCase();
+  if (key === 'r') commands['refresh-status']();
+  else if (key === 'm') openManager();
+  else if (key === 'd' && state.dockerEnabled) openDocker();
+  else if (key === '1') setView('tiles');
+  else if (key === '2') setView('icons');
+  else if (key === '3') setView('details');
+});
+
+/* ---------------------------------------------------------------- service manager */
 
 function blankService() {
-  return { id: '', name: '', description: '', url: '', icon: 'window', category: 'Services', proxy: false, path: '', statusPath: '', accent: '' };
+  return { id: '', name: '', description: '', url: '', icon: '', category: 'Services', container: '', proxy: false, path: '', statusPath: '', accent: '' };
 }
 
-function formService() {
-  const data = Object.fromEntries(new FormData(serviceForm).entries());
-  data.proxy = serviceForm.elements.proxy.checked;
-  data.path = data.path || `/proxy/${data.id}/`;
-  return data;
-}
-
-async function loadConfig() {
-  const config = await api('/api/config');
-  document.title = config.title;
-  titleEl.textContent = config.title;
-  subtitleEl.textContent = config.subtitle;
-  authStatusEl.textContent = config.authEnabled
-    ? 'Security boundary: Basic auth + private network'
-    : 'Security boundary: localhost/Tailscale/private network only';
-  authStatusEl.classList.toggle('auth-enabled', Boolean(config.authEnabled));
-  state.writesEnabled = Boolean(config.writesEnabled);
-  writeStatusEl.textContent = state.writesEnabled
-    ? 'Live editing enabled. Saves create YAML backups.'
-    : config.configWritable === false
-      ? 'Live editing disabled: config file is not writable by the server.'
-      : 'Live editing locked until Basic auth is configured.';
-  state.services = config.services || [];
-  const theme = config.theme || {};
-  document.body.dataset.wallpaper = theme.wallpaper || 'bliss';
-  clippy.hidden = theme.clippy === false;
-  clippyImage.src = theme.clippyImage || '/assets/clippy.png';
-  startAvatarEl.textContent = theme.startAvatar || '🦞';
-  startTitleEl.textContent = theme.startTitle || 'Administrator';
-  subtitleEl.textContent = theme.startSubtitle || config.subtitle;
-  startHintEl.textContent = theme.startHint || 'Click a shortcut to open the service. Proxied apps stay under this dashboard URL when enabled.';
-  startButtonLabelEl.textContent = theme.startButton || 'start';
-  taskTitleEl.textContent = theme.taskTitle || config.title;
-  renderCategories();
-  renderServices();
-}
-
-async function openManager() {
-  manager.hidden = false;
+async function openManager(prefill = null) {
+  openWindow('manager');
   try {
-    // The admin API (which includes upstream URLs) is only reachable with auth; otherwise show the public catalog read-only.
-    const config = state.writesEnabled ? await api('/api/admin/config') : { services: state.services, writesEnabled: false };
+    const config = state.writesEnabled ? await api('/api/admin/config') : { services: state.services };
     state.admin = config.services || [];
-    state.writesEnabled = Boolean(config.writesEnabled);
     $('#newService').disabled = !state.writesEnabled;
-    selectService(state.admin[0]?.id || null);
-    clippySay(state.writesEnabled ? 'Service Manager is armed. Tiny YAML backups will be made.' : 'Editing is locked. Configure Basic auth; chaos needs a doorman.');
+    if (prefill) {
+      state.prefill = prefill;
+      selectService(null);
+    } else {
+      selectService(state.selectedId && state.admin.some((s) => s.id === state.selectedId) ? state.selectedId : state.admin[0]?.id || null);
+    }
+    if (state.dockerEnabled && !state.docker) loadDocker();
   } catch (error) {
     setFormStatus(error.message, true);
   }
 }
 
-async function saveService(event) {
+function renderAdminList() {
+  const q = el.managerFilter.value.trim().toLowerCase();
+  el.adminList.innerHTML = state.admin
+    .filter((service) => !q || `${service.name} ${service.id} ${service.category}`.toLowerCase().includes(q))
+    .map((service) => `
+    <button class="admin-service ${service.id === state.selectedId ? 'selected' : ''}" type="button" data-id="${attr(service.id)}">
+      ${iconHtml(service, 'svc-icon small')}
+      <span><strong>${escapeHtml(service.name)}</strong><small>${escapeHtml(service.category || 'Services')} · ${service.proxy ? 'proxied' : 'link'}</small></span>
+      <i class="dot ${statusOf(service.id).level}"></i>
+    </button>`).join('') || '<p class="tp-muted">No matches.</p>';
+}
+
+el.adminList.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-id]');
+  if (button) selectService(button.dataset.id);
+});
+el.managerFilter.addEventListener('input', renderAdminList);
+
+function selectService(id) {
+  state.selectedId = id;
+  const service = state.admin.find((item) => item.id === id) || { ...blankService(), ...(state.prefill || {}) };
+  state.prefill = null;
+  for (const [key, value] of Object.entries({ ...blankService(), ...service })) {
+    const field = el.form.elements[key];
+    if (!field) continue;
+    if (field.type === 'checkbox') field.checked = Boolean(value);
+    else field.value = value ?? '';
+  }
+  const locked = !state.writesEnabled || state.saving;
+  $$('input, select, button', el.form).forEach((node) => { node.disabled = locked; });
+  el.form.elements.id.disabled = locked || Boolean(id);
+  el.form.elements.path.placeholder = `/proxy/${el.form.elements.id.value || 'id'}/`;
+  $('#deleteService').disabled = locked || !id;
+  $('#moveUp').disabled = locked || !id;
+  $('#moveDown').disabled = locked || !id;
+  renderAdminList();
+  updatePreview();
+  setFormStatus(state.writesEnabled ? (id ? '' : 'New shortcut: fill in name and URL.') : 'Read-only: configure sign-in to edit.');
+}
+
+function formService() {
+  const data = Object.fromEntries(new FormData(el.form).entries());
+  data.id = el.form.elements.id.value.trim();
+  data.proxy = el.form.elements.proxy.checked;
+  data.path = data.path || `/proxy/${data.id}/`;
+  for (const key of ['icon', 'container', 'statusPath', 'accent', 'description']) if (!data[key]) delete data[key];
+  return data;
+}
+
+function updatePreview() {
+  const data = { id: el.form.elements.id.value || 'new', icon: el.form.elements.icon.value.trim(), name: el.form.elements.name.value };
+  $('#iconPreview').innerHTML = iconHtml(data, 'svc-icon big');
+  $('#previewName').textContent = data.name || 'New shortcut';
+  const url = el.form.elements.url.value;
+  $('#previewMeta').textContent = [el.form.elements.category.value, url].filter(Boolean).join(' · ') || 'Fill in the fields below';
+  const accent = el.form.elements.accent.value;
+  if (/^#[0-9a-f]{6}$/i.test(accent)) $('#accentPicker').value = accent;
+}
+
+el.form.addEventListener('input', (event) => {
+  if (event.target.name === 'id') {
+    event.target.value = event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-');
+    if (!el.form.elements.path.value.trim()) el.form.elements.path.placeholder = `/proxy/${event.target.value || 'id'}/`;
+  }
+  if (event.target.name === 'name' && !state.selectedId && !el.form.elements.id.dataset.touched) {
+    el.form.elements.id.value = event.target.value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
+  }
+  if (event.target.name === 'id') el.form.elements.id.dataset.touched = 'true';
+  if (event.target.id === 'accentPicker') el.form.elements.accent.value = event.target.value;
+  updatePreview();
+});
+
+el.form.addEventListener('submit', (event) => {
   event.preventDefault();
+  saveService().catch((error) => setFormStatus(error.message, true));
+});
+
+async function saveService() {
   if (!state.writesEnabled || state.saving) return;
+  if (!el.form.reportValidity()) return;
   const data = formService();
   const exists = state.admin.some((item) => item.id === state.selectedId);
   const url = exists ? `/api/admin/services/${encodeURIComponent(state.selectedId)}` : '/api/admin/services';
-  const method = exists ? 'PUT' : 'POST';
   await withBusy(async () => {
-    const result = await api(url, { method, body: JSON.stringify(data) });
-    await refreshAfterWrite(result.service?.id || data.id, 'Saved. Backup created.');
+    const result = await api(url, { method: exists ? 'PUT' : 'POST', body: JSON.stringify(data) });
+    await refreshAfterWrite(result.service?.id || data.id, exists ? 'Saved. Backup created.' : 'Added. Backup created.');
+    if (!exists) clippySay(`${data.name} joined the desktop. It looks like you are building an empire.`);
   });
 }
 
-async function deleteService() {
-  if (state.saving || !state.selectedId || !confirm(`Delete ${state.selectedId}? A backup will be created first.`)) return;
+$('#deleteService').addEventListener('click', () => (async () => {
+  if (state.saving || !state.selectedId || !confirm(`Delete “${state.selectedId}”? A backup is made first.`)) return;
   await withBusy(async () => {
     await api(`/api/admin/services/${encodeURIComponent(state.selectedId)}`, { method: 'DELETE' });
     await refreshAfterWrite(null, 'Deleted. Backup created.');
   });
-}
+})().catch((error) => setFormStatus(error.message, true)));
 
 async function moveSelected(direction) {
   if (state.saving) return;
@@ -191,9 +833,17 @@ async function moveSelected(direction) {
   [services[index], services[next]] = [services[next], services[index]];
   await withBusy(async () => {
     await api('/api/admin/services/reorder', { method: 'POST', body: JSON.stringify({ ids: services.map((service) => service.id) }) });
-    await refreshAfterWrite(state.selectedId, 'Reordered. Backup created.');
+    await refreshAfterWrite(state.selectedId, 'Reordered.');
   });
 }
+$('#moveUp').addEventListener('click', () => moveSelected(-1).catch((error) => setFormStatus(error.message, true)));
+$('#moveDown').addEventListener('click', () => moveSelected(1).catch((error) => setFormStatus(error.message, true)));
+
+$('#newService').addEventListener('click', () => {
+  delete el.form.elements.id.dataset.touched;
+  selectService(null);
+  el.form.elements.name.focus();
+});
 
 async function refreshAfterWrite(selectedId, message) {
   await loadConfig();
@@ -201,95 +851,146 @@ async function refreshAfterWrite(selectedId, message) {
   state.admin = adminConfig.services || [];
   selectService(selectedId || state.admin[0]?.id || null);
   setFormStatus(message);
-}
-
-async function api(url, options = {}) {
-  const response = await fetch(url, { headers: { 'Content-Type': 'application/json', ...(options.headers || {}) }, ...options });
-  const type = response.headers.get('content-type') || '';
-  const body = type.includes('application/json') ? await response.json() : await response.text();
-  if (!response.ok) throw new Error(typeof body === 'string' ? body : body.error || `HTTP ${response.status}`);
-  return body;
-}
-
-function setCategory(category) {
-  state.activeCategory = category;
-  document.querySelectorAll('.xp-button').forEach((button) => button.classList.remove('active'));
-  if (category === 'All') allButton.classList.add('active');
-  const categoryButton = categoriesEl.querySelector(`[data-category="${CSS.escape(category)}"]`);
-  if (categoryButton) categoryButton.classList.add('active');
-  renderServices();
-  clippySay(category === 'All' ? 'Everything is visible. Terrifying efficiency.' : `Showing ${category}. Very organized. Suspiciously so.`);
-}
-
-function clippySay(text) {
-  clippyText.textContent = text;
-  clippy.classList.add('wiggle');
-  window.setTimeout(() => clippy.classList.remove('wiggle'), 700);
+  loadStatus();
+  if (state.dockerEnabled) loadDocker();
 }
 
 function setFormStatus(text, error = false) {
-  formStatus.textContent = text;
-  formStatus.classList.toggle('error', error);
+  el.formStatus.textContent = text;
+  el.formStatus.classList.toggle('error', error);
 }
 
 async function withBusy(task) {
   state.saving = true;
-  manager.classList.add('saving');
-  setFormStatus('Writing YAML backup…');
-  selectService(state.selectedId);
+  win('manager').classList.add('saving');
+  setFormStatus('Writing YAML…');
   try {
     return await task();
   } finally {
-    const statusText = formStatus.textContent;
-    const statusWasError = formStatus.classList.contains('error');
+    const text = el.formStatus.textContent;
+    const isError = el.formStatus.classList.contains('error');
     state.saving = false;
-    manager.classList.remove('saving');
+    win('manager').classList.remove('saving');
     selectService(state.selectedId);
-    setFormStatus(statusText, statusWasError);
+    setFormStatus(text, isError);
   }
 }
 
-function escapeHtml(value) {
-  return String(value).replace(/[&<>'"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[char]));
+/* ---------------------------------------------------------------- docker window */
+
+async function openDocker() {
+  if (!state.dockerEnabled) return;
+  openWindow('docker');
+  if (!state.docker) el.dockerRows.innerHTML = '<tr><td colspan="6" class="docker-empty">Asking the whale…</td></tr>';
+  renderDocker();
+  await loadDocker(true);
 }
 
-function escapeAttr(value) {
-  return escapeHtml(value).replace(/`/g, '&#96;');
+function portLinks(container) {
+  const host = state.docker?.linkHost || location.hostname;
+  return container.ports.map((port) => {
+    if (port.type !== 'tcp') return `<span class="port">${port.public}/${port.type}</span>`;
+    const scheme = [443, 8443, 9443].includes(port.private) ? 'https' : 'http';
+    return `<a class="port" href="${attr(`${scheme}://${host}:${port.public}`)}" target="_blank" rel="noreferrer" title="→ ${port.private}">${port.public}</a>`;
+  }).join(' ') || '<span class="tp-muted">—</span>';
 }
+
+function renderDocker() {
+  const data = state.docker;
+  if (!data) return;
+  const info = data.info;
+  el.dockerInfo.innerHTML = data.error
+    ? `<span class="docker-error">⚠️ ${escapeHtml(data.error)}${data.stale ? ' (showing last known state)' : ''}</span>`
+    : info ? [
+      `<b>${escapeHtml(info.name || 'Docker host')}</b>`,
+      info.serverVersion && `Docker ${escapeHtml(info.serverVersion)}`,
+      info.os && escapeHtml(info.os),
+      info.cpus && `${info.cpus} CPU`,
+      info.memory && `${bytes(info.memory)} RAM`,
+      `${info.running ?? '?'} running · ${info.stopped ?? '?'} stopped`,
+      info.images != null && `${info.images} images`,
+    ].filter(Boolean).join('<span class="sep">|</span>') : '';
+  const q = el.dockerSearch.value.trim().toLowerCase();
+  const rows = data.containers.filter((c) => {
+    if (state.dockerFilter === 'running' && c.state !== 'running') return false;
+    if (state.dockerFilter === 'stopped' && c.state === 'running') return false;
+    if (state.dockerFilter === 'new' && !c.suggestion) return false;
+    return !q || `${c.name} ${c.image} ${c.project || ''}`.toLowerCase().includes(q);
+  });
+  el.dockerRows.innerHTML = rows.map((c) => {
+    const level = c.state !== 'running' ? 'down' : c.health === 'unhealthy' ? 'warn' : 'up';
+    const linked = c.services.map((id) => state.services.find((s) => s.id === id)).filter(Boolean);
+    const dash = linked.length
+      ? linked.map((s) => `<span class="linked">${iconHtml(s, 'svc-icon tiny')}${escapeHtml(s.name)}</span>`).join(' ')
+      : c.suggestion && state.writesEnabled
+        ? `<button type="button" class="xp-button small primary" data-adopt="${attr(c.name)}">➕ Add</button>`
+        : '<span class="tp-muted">—</span>';
+    return `<tr data-level="${level}">
+      <td><i class="dot ${level}" title="${attr(c.state)}${c.health ? ` (${attr(c.health)})` : ''}"></i></td>
+      <td><strong>${escapeHtml(c.name)}</strong>${c.project ? `<small>${escapeHtml(c.project)}</small>` : ''}</td>
+      <td class="mono" title="${attr(c.image)}">${escapeHtml(c.image.length > 42 ? `…${c.image.slice(-41)}` : c.image)}</td>
+      <td>${portLinks(c)}</td>
+      <td>${escapeHtml(c.status)}</td>
+      <td>${dash}</td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="6" class="docker-empty">No containers match.</td></tr>';
+}
+
+$$('[data-docker-filter]').forEach((button) => button.addEventListener('click', () => {
+  state.dockerFilter = button.dataset.dockerFilter;
+  $$('[data-docker-filter]').forEach((b) => b.classList.toggle('active', b === button));
+  renderDocker();
+}));
+el.dockerSearch.addEventListener('input', renderDocker);
+$('#dockerRefresh').addEventListener('click', () => loadDocker(true));
+el.dockerRows.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-adopt]');
+  if (!button) return;
+  const container = state.docker.containers.find((c) => c.name === button.dataset.adopt);
+  if (!container?.suggestion) return;
+  const s = container.suggestion;
+  let id = s.id;
+  for (let n = 2; state.services.some((svc) => svc.id === id); n += 1) id = `${s.id}-${n}`;
+  delete el.form.elements.id.dataset.touched;
+  openManager({ id, name: s.name, description: s.description, url: s.url || `http://${location.hostname}:${s.port || 80}`, icon: s.icon, category: s.category, container: s.container });
+  clippySay(`It looks like you're adopting ${s.name}. Check the URL, then Save.`);
+});
+
+/* ---------------------------------------------------------------- clippy + balloon + clock */
+
+el.clippyImage.addEventListener('error', () => {
+  if (el.clippyImage.dataset.fallbackApplied) return;
+  el.clippyImage.dataset.fallbackApplied = 'true';
+  el.clippyImage.src = '/assets/clippy.svg';
+});
+$('.clip').addEventListener('click', () => {
+  clippySay(TIPS[tipIndex % TIPS.length]);
+  tipIndex += 1;
+});
+$('.balloon-close').addEventListener('click', () => { el.balloon.hidden = true; });
+el.trayHealth.addEventListener('click', () => balloon('Service health', `${el.healthText.textContent}. ${el.lastCheck.textContent}`, 'info'));
 
 function tick() {
-  clockEl.textContent = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' }).format(new Date());
+  const now = new Date();
+  el.clock.textContent = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' }).format(now);
+  el.clock.title = new Intl.DateTimeFormat(undefined, { dateStyle: 'full' }).format(now);
+  if (state.statusCheckedAt) el.lastCheck.textContent = `Last check: ${timeAgo(state.statusCheckedAt)}`;
 }
 
-allButton.addEventListener('click', () => setCategory('All'));
-clippyImage.addEventListener('error', () => {
-  if (clippyImage.dataset.fallbackApplied) return;
-  clippyImage.dataset.fallbackApplied = 'true';
-  clippyImage.src = '/assets/clippy.svg';
-});
-clippy.addEventListener('click', () => clippySay('Tip: Basic auth unlocks live edits. Tailscale is useful, not a personality.'));
-$('#manageButton').addEventListener('click', openManager);
-$('#closeManager').addEventListener('click', () => { manager.hidden = true; });
-$('#newService').addEventListener('click', () => {
-  selectService(null);
-  serviceForm.elements.id.focus();
-});
-serviceForm.elements.id.addEventListener('input', () => {
-  serviceForm.elements.id.value = serviceForm.elements.id.value.toLowerCase().replace(/[^a-z0-9-]/g, '-');
-  if (state.selectedId || serviceForm.elements.path.value.trim()) return;
-  const id = serviceForm.elements.id.value.trim();
-  serviceForm.elements.path.placeholder = id ? `/proxy/${id}/` : '/proxy/metrics/';
-});
-document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && !manager.hidden) manager.hidden = true;
-});
-serviceForm.addEventListener('submit', (event) => saveService(event).catch((error) => setFormStatus(error.message, true)));
-$('#deleteService').addEventListener('click', () => deleteService().catch((error) => setFormStatus(error.message, true)));
-$('#moveUp').addEventListener('click', () => moveSelected(-1).catch((error) => setFormStatus(error.message, true)));
-$('#moveDown').addEventListener('click', () => moveSelected(1).catch((error) => setFormStatus(error.message, true)));
+/* ---------------------------------------------------------------- boot */
 
 tick();
 setInterval(tick, 15000);
-await loadConfig();
-loadStatus();
+renderTaskButtons();
+focusWindow('main');
+try {
+  await loadConfig();
+} catch (error) {
+  el.grid.innerHTML = `<div class="empty-state"><span class="empty-icon">💥</span><strong>Could not load the catalog.</strong><span>${escapeHtml(error.message)}</span></div>`;
+}
+await loadStatus();
+if (state.firstStatus) setTimeout(loadStatus, 2500);
+loadDocker();
 setInterval(loadStatus, 30000);
+setInterval(() => { if (state.dockerEnabled) loadDocker(); }, 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) loadStatus(); });

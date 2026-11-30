@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f3b45c"/>
+      <stop offset=".55" stop-color="#f6d59b"/>
+      <stop offset="1" stop-color="#e9c48a"/>
+    </linearGradient>
+    <linearGradient id="hill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#c8641e"/>
+      <stop offset="1" stop-color="#6b2a0c"/>
+    </linearGradient>
+    <linearGradient id="hill2" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#d98b2b"/>
+      <stop offset="1" stop-color="#8a4011"/>
+    </linearGradient>
+    <filter id="blur"><feGaussianBlur stdDeviation="22"/></filter>
+  </defs>
+  <rect width="1600" height="1000" fill="url(#sky)"/>
+  <circle cx="1220" cy="260" r="90" fill="#fff4d0" opacity=".8" filter="url(#blur)"/>
+  <path d="M0 620 C 300 540 600 560 900 600 C 1200 640 1400 600 1600 580 V1000 H0 Z" fill="url(#hill2)"/>
+  <path d="M-40 720 C 300 600 700 620 1000 690 C 1260 750 1450 780 1640 760 V1000 H-40 Z" fill="url(#hill)"/>
+</svg>

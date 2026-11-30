@@ -17,6 +17,28 @@ assert.equal(service.environment?.SERVICES_CONFIG, '/app/config/${SERVICES_FILE:
 assert.match(String(service.user), /DASHBOARD_UID/, 'compose should run as a configurable uid matching the config volume');
 assert.equal(service.environment?.HOST, '0.0.0.0', 'container must listen on all interfaces; host exposure is controlled by the port mapping');
 
+const proxyService = compose.services?.['docker-proxy'];
+assert.ok(proxyService, 'compose should offer the optional docker-proxy service');
+assert.deepEqual(proxyService.profiles, ['docker'], 'docker-proxy must be opt-in via profile');
+assertReadOnlyDockerProxy(proxyService, 'compose');
+
+const deploy = yaml.load(await text('deploy/docker-compose.yml'));
+const deployDashboard = deploy.services?.['xp-dashboard'];
+assert.ok(deployDashboard, 'deploy compose dashboard service missing');
+assert.ok(!JSON.stringify(deployDashboard.volumes || []).includes('docker.sock'), 'deploy dashboard must not mount Docker socket');
+assert.equal(deployDashboard.environment?.DOCKER_HOST, 'tcp://docker-proxy:2375', 'deploy dashboard should talk to the socket proxy');
+assertReadOnlyDockerProxy(deploy.services['docker-proxy'], 'deploy compose');
+assert.ok(!deploy.services['docker-proxy'].ports, 'docker-proxy must not publish ports');
+
+function assertReadOnlyDockerProxy(proxy, where) {
+  assert.equal(String(proxy.environment?.POST), '0', `${where}: docker-proxy must refuse writes`);
+  assert.equal(String(proxy.environment?.CONTAINERS), '1', `${where}: docker-proxy must allow container listing`);
+  for (const forbidden of ['EXEC', 'IMAGES', 'NETWORKS', 'VOLUMES', 'SECRETS', 'BUILD', 'ALLOW_START', 'ALLOW_STOP', 'ALLOW_RESTARTS']) {
+    assert.ok(!proxy.environment?.[forbidden] || String(proxy.environment[forbidden]) === '0', `${where}: docker-proxy must not enable ${forbidden}`);
+  }
+  assert.ok((proxy.volumes || []).every((volume) => !volume.includes('docker.sock') || volume.endsWith(':ro')), `${where}: socket mount must be read-only`);
+}
+
 const override = yaml.load(await text('docker-compose.override.example.yml'));
 assert.ok(override.services?.['xp-server-dashboard'], 'override example service missing');
 assert.ok(!JSON.stringify(override).includes('docker.sock'), 'override example must not mount Docker socket');

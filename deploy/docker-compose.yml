@@ -18,7 +18,29 @@ services:
       AUTH_PASSWORD: "change-me-long-random-password"
       SERVICES_CONFIG: /app/config/services.yaml
       CONFIG_BACKUP_DIR: /app/config/backups
+      # Read-only Docker discovery through the socket proxy below (remove both to turn it off).
+      DOCKER_HOST: tcp://docker-proxy:2375
+      # Host used to build links for discovered containers (defaults to the hostname in your browser).
+      # DOCKER_LINK_HOST: 192.168.1.10
     volumes:
       - ./config:/app/config
       # Optional: original Clippy sprite, kept out of the public image.
       # - ./clippy.png:/app/src/public/assets/clippy.png:ro
+    depends_on:
+      - docker-proxy
+
+  # Read-only Docker API: lists containers and host info, refuses every write (POST=0).
+  # Only the dashboard can reach it (no published port).
+  docker-proxy:
+    image: tecnativa/docker-socket-proxy:latest
+    container_name: xp-dashboard-docker-proxy
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /run
+    environment:
+      CONTAINERS: 1
+      INFO: 1
+      POST: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro

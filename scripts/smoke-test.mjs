@@ -23,6 +23,23 @@ upstream.on('upgrade', (_req, socket) => {
 });
 await new Promise((resolve) => upstream.listen(Number(upstreamPort), '127.0.0.1', resolve));
 
+// Fake Docker Engine (what docker-socket-proxy would expose).
+const engineMethods = [];
+const engine = http.createServer((req, res) => {
+  engineMethods.push(req.method);
+  res.setHeader('content-type', 'application/json');
+  if (req.url.startsWith('/containers/json')) {
+    return res.end(JSON.stringify([
+      { Id: 'abc', Names: ['/docs'], Image: 'nginx:latest', State: 'running', Status: 'Up 3 hours (healthy)', Ports: [{ PrivatePort: 80, PublicPort: 8090, Type: 'tcp' }], Labels: {} },
+      { Id: 'def', Names: ['/grafana'], Image: 'grafana/grafana', State: 'running', Status: 'Up 1 hour', Ports: [{ PrivatePort: 3000, PublicPort: 3000, Type: 'tcp' }], Labels: {} },
+    ]));
+  }
+  if (req.url === '/info') return res.end(JSON.stringify({ Name: 'smokebox', ServerVersion: '27.1', ContainersRunning: 2, ContainersStopped: 0 }));
+  res.statusCode = 403;
+  return res.end('{}');
+});
+await new Promise((resolve) => engine.listen(0, '127.0.0.1', resolve));
+
 await writeFile(configPath, `title: Smoke Dashboard\nsubtitle: Test config\nservices:\n  - id: docs\n    name: Docs\n    url: http://127.0.0.1:65535\n    category: Test\n    proxy: false\n`);
 
 const child = spawn(process.execPath, ['src/server.js'], {
@@ -35,6 +52,11 @@ const child = spawn(process.execPath, ['src/server.js'], {
     NODE_ENV: 'test',
     AUTH_USERNAME: 'smoke',
     AUTH_PASSWORD: 'secret',
+    DOCKER_HOST: `tcp://127.0.0.1:${engine.address().port}`,
+    DOCKER_LINK_HOST: 'smokebox.lan',
+    ICON_REMOTE: 'false',
+    ICON_CACHE_DIR: path.join(tmp, 'icons'),
+    BUILD_SHA: 'abc1234def5678',
   },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
@@ -90,6 +112,37 @@ try {
   await expect(cfg.services?.length === 1, 'service list length mismatch');
   await expect(!('url' in cfg.services[0]), 'api/config leaked upstream url');
   await expect(cfg.writesEnabled === true, 'writes should be enabled when auth is configured');
+
+  await expect(cfg.dockerEnabled === true && cfg.build === 'abc1234def56' && cfg.version, 'config should expose docker capability and build info');
+
+  const index = await fetch(`${base}/`, { headers: { authorization: authHeader } });
+  const indexHtml = await index.text();
+  await expect(index.ok && indexHtml.includes('/app.js?v=abc1234def56') && !indexHtml.includes('__BUILD__'), 'index should carry build-busted asset URLs');
+  await expect((index.headers.get('cache-control') || '').includes('no-store'), 'index must not be cached');
+  for (const asset of ['/favicon.svg', '/favicon.ico', '/favicon-32.png', '/apple-touch-icon.png', '/manifest.webmanifest', '/assets/bliss.svg', '/styles.css', '/app.js']) {
+    const response = await fetch(`${base}${asset}`, { headers: { authorization: authHeader } });
+    await expect(response.ok, `missing asset ${asset}`);
+  }
+
+  await writeFile(path.join(tmp, 'icons-seed.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+  const { mkdir, copyFile } = await import('node:fs/promises');
+  await mkdir(path.join(tmp, 'icons'), { recursive: true });
+  await copyFile(path.join(tmp, 'icons-seed.svg'), path.join(tmp, 'icons', 'jellyfin.svg'));
+  const icon = await fetch(`${base}/icons/jellyfin`, { headers: { authorization: authHeader } });
+  await expect(icon.ok && icon.headers.get('content-type').includes('svg') && (icon.headers.get('content-security-policy') || '').includes('sandbox'), 'cached icon should be served sandboxed');
+  await expect((await fetch(`${base}/icons/nothing-here`, { headers: { authorization: authHeader } })).status === 404, 'unknown icon should 404 offline');
+  await expect((await fetch(`${base}/icons/BAD..slug`, { headers: { authorization: authHeader } })).status === 400, 'invalid icon slug should 400');
+  await expect((await fetch(`${base}/icons/jellyfin`)).status === 401, 'icons are behind auth too');
+
+  const dockerView = await api('/api/admin/docker');
+  await expect(dockerView.enabled && dockerView.info.name === 'smokebox', 'docker overview should include host info');
+  await expect(dockerView.byService.docs === 'docs', 'docker overview should link services to containers');
+  const grafana = dockerView.containers.find((c) => c.name === 'grafana');
+  await expect(grafana?.suggestion?.url === 'http://smokebox.lan:3000', 'unlinked container should come with a suggestion');
+  const dockerStatus = await api('/api/status');
+  await expect(dockerStatus.status.docs.container?.state === 'running', 'status should carry container state');
+  await expect((await fetch(`${base}/api/admin/docker`)).status === 401, 'docker view requires auth');
+  await expect(engineMethods.every((method) => method === 'GET'), 'dashboard must only GET from Docker');
 
   const redirect = await fetch(`${base}/go/docs`, { redirect: 'manual', headers: { authorization: authHeader } });
   await expect(redirect.status === 302, 'launcher did not redirect');
@@ -192,5 +245,6 @@ try {
 } finally {
   child.kill('SIGTERM');
   upstream.close();
+  engine.close();
   await rm(tmp, { recursive: true, force: true });
 }

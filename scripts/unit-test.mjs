@@ -3,7 +3,9 @@ import { mkdtemp, writeFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { ConfigStore } from '../src/config-store.js';
+import { ConfigStore, normalizeIcon, normalizeService } from '../src/config-store.js';
+import { parseDockerHost, summarizeContainer, matchContainer, suggestService, imageBase, createDockerClient } from '../src/docker.js';
+import { createIconStore, resolveSlug } from '../src/icons.js';
 import { findProxiedService } from '../src/proxy-router.js';
 import { createAuth } from '../src/auth.js';
 import { createStatusMonitor } from '../src/status.js';
@@ -87,6 +89,108 @@ try {
   assert.equal((await monitor.probe({ url: 'https://refused.invalid' })).state, 'down');
 } finally {
   globalThis.fetch = realFetch;
+}
+
+// Icons: built-ins, slugs and safe URLs pass; anything that could break out of an attribute does not.
+assert.equal(normalizeIcon('media'), 'media');
+assert.equal(normalizeIcon('adguard-home'), 'adguard-home');
+assert.equal(normalizeIcon('https://example.com/a.png'), 'https://example.com/a.png');
+assert.equal(normalizeIcon('/assets/clippy.png'), '/assets/clippy.png');
+assert.equal(normalizeIcon('javascript:alert(1)'), 'window');
+assert.equal(normalizeIcon('/a/../b.png'), 'window');
+assert.equal(normalizeIcon('x" onerror="y'), 'window');
+assert.equal(normalizeIcon(''), 'window');
+assert.equal(normalizeService({ id: 'a', name: 'A', url: 'http://x', container: 'immich_server' }).container, 'immich_server');
+assert.throws(() => normalizeService({ id: 'a', name: 'A', url: 'http://x', container: '../etc' }), /container/);
+assert.equal(resolveSlug('adguard'), 'adguard-home');
+assert.equal(resolveSlug('../etc'), null);
+
+// Icon store: first good source wins, is cached on disk, invalid slugs never hit the network.
+const iconTmp = await mkdtemp(path.join(tmpdir(), 'xp-dashboard-icons-'));
+try {
+  const calls = [];
+  const fakeFetch = async (url) => {
+    calls.push(url);
+    if (url.includes('/svg/jellyfin.svg')) return new Response('<svg xmlns="http://www.w3.org/2000/svg"></svg>', { status: 200 });
+    return new Response('nope', { status: 404 });
+  };
+  const iconStore = createIconStore({ cacheDir: iconTmp, fetchImpl: fakeFetch });
+  const icon = await iconStore.get('jellyfin');
+  assert.equal(icon.type, 'image/svg+xml');
+  assert.equal(calls.length, 1);
+  assert.deepEqual(await readdir(iconTmp), ['jellyfin.svg']);
+  assert.equal(await iconStore.get('missing'), null);
+  const missCalls = calls.length;
+  assert.equal(await iconStore.get('missing'), null, 'misses are remembered');
+  assert.equal(calls.length, missCalls, 'remembered miss must not refetch');
+  assert.equal((await iconStore.get('../x')).error, 'invalid');
+  const offline = createIconStore({ cacheDir: iconTmp, remote: false, fetchImpl: () => { throw new Error('no network'); } });
+  assert.equal((await offline.get('jellyfin')).type, 'image/svg+xml', 'disk cache works offline');
+} finally {
+  await rm(iconTmp, { recursive: true, force: true });
+}
+
+// Docker: host parsing, container summaries, service matching, suggestions.
+assert.deepEqual(parseDockerHost('tcp://docker-proxy:2375'), { host: 'docker-proxy', port: 2375 });
+assert.deepEqual(parseDockerHost('unix:///var/run/docker.sock'), { socketPath: '/var/run/docker.sock' });
+assert.equal(parseDockerHost(''), null);
+assert.throws(() => parseDockerHost('https://x'), /Unsupported/);
+assert.equal(imageBase('lscr.io/linuxserver/sonarr:latest'), 'sonarr');
+assert.equal(imageBase('ghcr.io/immich-app/immich-server:release@sha256:abc'), 'immich-server');
+const rawContainers = [
+  { Id: 'a'.repeat(64), Names: ['/sonarr'], Image: 'lscr.io/linuxserver/sonarr:latest', State: 'running', Status: 'Up 2 days', Ports: [{ PrivatePort: 8989, PublicPort: 8989, Type: 'tcp', IP: '0.0.0.0' }, { PrivatePort: 8989, PublicPort: 8989, Type: 'tcp', IP: '::' }], Labels: {} },
+  { Id: 'b', Names: ['/immich_redis'], Image: 'redis:7', State: 'running', Status: 'Up 2 days (healthy)', Ports: [], Labels: {} },
+  { Id: 'c', Names: ['/immich_server'], Image: 'ghcr.io/immich-app/immich-server:release', State: 'running', Status: 'Up 2 days (healthy)', Ports: [{ PrivatePort: 2283, PublicPort: 2283, Type: 'tcp' }], Labels: {} },
+  { Id: 'd', Names: ['/portainer'], Image: 'portainer/portainer-ce', State: 'exited', Status: 'Exited (0) 1 hour ago', Ports: [{ PrivatePort: 9443, PublicPort: 9443, Type: 'tcp' }], Labels: { 'xp.name': 'Portainer CE', 'xp.category': 'System' } },
+  { Id: 'e', Names: ['/stack-web-1'], Image: 'nginx', State: 'running', Status: 'Up', Ports: [{ PrivatePort: 80, PublicPort: 8081, Type: 'tcp' }], Labels: { 'com.docker.compose.service': 'web', 'com.docker.compose.project': 'stack' } },
+  { Id: 'f', Names: ['/secret'], Image: 'x', State: 'running', Status: 'Up', Ports: [], Labels: { 'xp.hide': 'true' } },
+];
+const containers = rawContainers.map(summarizeContainer);
+assert.equal(containers[0].ports.length, 1, 'IPv4/IPv6 duplicates collapse');
+assert.equal(containers[0].id.length, 12);
+assert.equal(containers[1].health, 'healthy');
+assert.equal(matchContainer({ id: 'sonarr' }, containers).name, 'sonarr', 'exact name');
+assert.equal(matchContainer({ id: 'immich' }, containers).name, 'immich_server', 'prefix prefers the container with ports');
+assert.equal(matchContainer({ id: 'web' }, containers).name, 'stack-web-1', 'compose service');
+assert.equal(matchContainer({ id: 'x', container: 'portainer' }, containers).name, 'portainer', 'explicit container');
+assert.equal(matchContainer({ id: 'nothing' }, containers), null);
+const portainer = suggestService(containers[3], '192.168.1.120');
+assert.equal(portainer.url, 'https://192.168.1.120:9443', 'TLS ports get https');
+assert.equal(portainer.name, 'Portainer CE');
+assert.equal(portainer.category, 'System');
+assert.equal(suggestService(containers[4], '10.0.0.2').url, 'http://10.0.0.2:8081');
+assert.equal(suggestService(containers[4], '').url, null, 'no link host: the browser fills in its own');
+
+// Docker client against a fake Engine API: only GETs, overview links services and flags new containers.
+const methods = [];
+const fakeEngine = http.createServer((req, res) => {
+  methods.push(`${req.method} ${req.url}`);
+  res.setHeader('content-type', 'application/json');
+  if (req.url.startsWith('/containers/json')) return res.end(JSON.stringify(rawContainers));
+  if (req.url === '/info') return res.end(JSON.stringify({ Name: 'box', ServerVersion: '27.0', NCPU: 4, MemTotal: 8e9, ContainersRunning: 5, ContainersStopped: 1, Images: 9 }));
+  res.statusCode = 403;
+  return res.end('{}');
+});
+await new Promise((resolve) => fakeEngine.listen(0, '127.0.0.1', resolve));
+try {
+  const client = createDockerClient({ dockerHost: `tcp://127.0.0.1:${fakeEngine.address().port}`, linkHost: 'box.lan' });
+  const overview = await client.overview([{ id: 'sonarr' }, { id: 'immich' }]);
+  assert.equal(overview.info.name, 'box');
+  assert.equal(overview.byService.immich, 'immich_server');
+  assert.deepEqual(overview.containers.find((c) => c.name === 'sonarr').services, ['sonarr']);
+  assert.equal(overview.containers.find((c) => c.name === 'sonarr').suggestion, null, 'linked containers are not suggested');
+  assert.ok(overview.containers.find((c) => c.name === 'stack-web-1').suggestion, 'unlinked container is suggested');
+  assert.equal(overview.containers.find((c) => c.name === 'secret').suggestion, null, 'xp.hide suppresses suggestions');
+  assert.equal(overview.containers.find((c) => c.name === 'immich_redis').suggestion, null, 'containers without ports are not suggested');
+  const states = await client.serviceStates([{ id: 'immich' }, { id: 'portainer' }]);
+  assert.equal(states.immich.health, 'healthy');
+  assert.equal(states.portainer.state, 'exited');
+  assert.ok(methods.every((line) => line.startsWith('GET ')), 'docker client must only issue GET requests');
+  const offline = createDockerClient({ dockerHost: 'tcp://127.0.0.1:1', timeoutMs: 500 });
+  assert.match((await offline.state()).error, /ECONNREFUSED|connect/i);
+  assert.equal(createDockerClient({ dockerHost: '' }).enabled, false);
+} finally {
+  fakeEngine.close();
 }
 
 console.log('unit-test ok');
