@@ -84,7 +84,7 @@
             <h3>Server Tasks</h3>
             <div class="tp-body">
               <button type="button" class="tp-link" data-cmd="open-manager"><span>🛠️</span>Manage services</button>
-              <button type="button" class="tp-link" data-cmd="open-docker" data-docker><span>🐳</span>Docker containers</button>
+              <button type="button" class="tp-link" data-cmd="open-docker" data-docker><span>🖥️</span>Server apps</button>
               <button type="button" class="tp-link" data-cmd="refresh-status"><span>🔄</span>Refresh status</button>
             </div>
           </section>
@@ -205,10 +205,10 @@
       <datalist id="containerList"></datalist>
     </section>
 
-    <!-- Docker -->
-    <section id="win-docker" class="window floating docker-window" data-window="docker" data-title="Docker" data-icon="🐳" hidden aria-label="Docker containers">
+    <!-- Server Apps: Docker containers + host apps -->
+    <section id="win-docker" class="window floating docker-window" data-window="docker" data-title="Server Apps" data-icon="🖥️" hidden aria-label="Server apps: containers and host services">
       <header class="titlebar">
-        <div class="titlebar-title"><span class="titlebar-emoji">🐳</span><span>Docker containers &amp; host apps</span></div>
+        <div class="titlebar-title"><span class="titlebar-emoji">🖥️</span><span>Server Apps</span></div>
         <div class="window-buttons">
           <button type="button" class="wb wb-min" data-action="minimize" aria-label="Minimize"></button>
           <button type="button" class="wb wb-close" data-action="close" aria-label="Close"></button>
@@ -221,12 +221,12 @@
           <button type="button" class="seg-btn" data-docker-filter="stopped">Stopped</button>
           <button type="button" class="seg-btn" data-docker-filter="new">Not on dashboard</button>
         </div>
-        <input id="dockerSearch" class="xp-input" type="search" placeholder="Filter containers and host apps…" />
+        <input id="dockerSearch" class="xp-input" type="search" placeholder="Filter apps…" />
         <button id="dockerRefresh" type="button" class="xp-button">🔄 Refresh</button>
       </div>
       <div id="dockerInfo" class="docker-info"></div>
       <div class="docker-table-wrap"><table class="docker-table">
-        <thead><tr><th></th><th>Container</th><th>Image</th><th>Ports</th><th>Status</th><th>Dashboard</th></tr></thead>
+        <thead><tr><th></th><th>Name</th><th>Image / server</th><th>Ports</th><th>Status</th><th>Dashboard</th></tr></thead>
         <tbody id="dockerRows"></tbody>
       </table></div>
     </section>
@@ -247,7 +247,7 @@
           <h3>Keyboard shortcuts</h3>
           <ul class="kbd-list">
             <li><kbd>/</kbd> or <kbd>Ctrl</kbd>+<kbd>K</kbd> search, <kbd>Enter</kbd> opens the first match</li>
-            <li><kbd>R</kbd> refresh status · <kbd>M</kbd> manager · <kbd>D</kbd> Docker</li>
+            <li><kbd>R</kbd> refresh status · <kbd>M</kbd> manager · <kbd>D</kbd> Server Apps</li>
             <li><kbd>1</kbd>/<kbd>2</kbd>/<kbd>3</kbd> tiles / icons / details · <kbd>Esc</kbd> close</li>
           </ul>
           <div class="about-actions"><button type="button" class="xp-button" data-action="close">OK</button></div>
@@ -270,7 +270,7 @@
         </div>
         <div class="sm-right">
           <button type="button" class="sm-item" data-cmd="open-manager"><span>🛠️</span><strong>Service Manager</strong></button>
-          <button type="button" class="sm-item" data-cmd="open-docker" data-docker><span>🐳</span><strong>Docker</strong></button>
+          <button type="button" class="sm-item" data-cmd="open-docker" data-docker><span>🖥️</span><strong>Server Apps</strong></button>
           <hr />
           <div id="smCategories"></div>
           <hr />
@@ -307,7 +307,7 @@
     <div id="taskButtons" class="task-buttons"></div>
     <div class="tray">
       <button id="trayHealth" type="button" class="tray-icon" title="Service health">🟢</button>
-      <button id="trayDocker" type="button" class="tray-icon" title="Docker" data-cmd="open-docker" data-docker hidden>🐳</button>
+      <button id="trayDocker" type="button" class="tray-icon" title="Server Apps" data-cmd="open-docker" data-docker hidden>🖥️</button>
       <time id="clock" class="clock"></time>
     </div>
   </footer>

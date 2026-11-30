@@ -227,7 +227,7 @@ function renderServices() {
   if (!list.length) {
     el.grid.innerHTML = state.query
       ? `<div class="empty-state"><span class="empty-icon">🔍</span><strong>No results for “${escapeHtml(state.query)}”.</strong><span>Clippy searched everywhere. Even behind the sofa.</span></div>`
-      : '<div class="empty-state"><span class="empty-icon">📭</span><strong>No shortcuts here.</strong><span>Add one from the Service Manager, or adopt a container from the Docker window.</span></div>';
+      : '<div class="empty-state"><span class="empty-icon">📭</span><strong>No shortcuts here.</strong><span>Add one from the Service Manager, or adopt one from Server Apps.</span></div>';
   } else if (prefs.view === 'details') {
     el.grid.innerHTML = detailsHtml(list);
   } else if (prefs.group && state.category === 'All' && !state.query && !prefs.downFirst) {
@@ -460,7 +460,7 @@ const TIPS = [
   'Press / to search. Enter opens the first match. Your mouse can rest.',
   'View → Details gives you a table with latencies. Very corporate. Very XP.',
   'Service Manager → Icon: Automatic finds a logo or the website icon by itself. The line under it says which one it picked.',
-  'The Docker window lists containers that are not on the dashboard yet. One click adopts them.',
+  'Server Apps lists containers and host apps that are not on the dashboard yet. One click adopts them.',
   'Saving in the Service Manager makes a YAML backup first. Undo by archaeology.',
   'Right-click a shortcut (or long-press it, or hit its ⚙️) to jump straight to its settings.',
   'Problems first (View menu) floats offline services to the top.',
@@ -1128,7 +1128,8 @@ function renderDocker() {
     if (state.dockerFilter === 'new' && !c.suggestion) return false;
     return !q || `${c.name} ${c.image} ${c.project || ''}`.toLowerCase().includes(q);
   });
-  el.dockerRows.innerHTML = rows.map((c) => {
+  const dockerHead = `<tr class="docker-group"><td colspan="6">🐳 <b>Docker containers</b>${info ? ` <small>(${info.running ?? '?'} running · ${info.stopped ?? '?'} stopped)</small>` : ''}</td></tr>`;
+  el.dockerRows.innerHTML = dockerHead + (rows.map((c) => {
     const level = c.state !== 'running' ? 'down' : c.health === 'unhealthy' ? 'warn' : 'up';
     const linked = c.services.map((id) => state.services.find((s) => s.id === id)).filter(Boolean);
     const dash = linked.length
@@ -1144,7 +1145,7 @@ function renderDocker() {
       <td>${escapeHtml(c.status)}</td>
       <td>${dash}</td>
     </tr>`;
-  }).join('') || '<tr><td colspan="6" class="docker-empty">No containers match.</td></tr>';
+  }).join('') || '<tr><td colspan="6" class="docker-empty">No containers match.</td></tr>');
   if (state.hostScanEnabled) el.dockerRows.insertAdjacentHTML('beforeend', hostRows(q));
 }
 

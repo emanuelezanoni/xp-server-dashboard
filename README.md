@@ -21,7 +21,7 @@ The goal is to stop memorizing `ip:port` pairs without touching real server conf
 - WebSocket proxying with auth enforced on upgrades.
 - Icons without guesswork: the Service Manager has an Icon picker (Automatic / App logo / Website icon / Image / Emoji) and says in words which source it is showing. Automatic = the [dashboardicons.com](https://dashboardicons.com) logo named like the service ID, else the site's own favicon (`<link rel="icon">`, web manifest, `/favicon.ico`), else 🪟. Logos and favicons are fetched server-side once and cached in `config/icons/`.
 - Docker discovery (read-only): container state on every card, a Docker window with all containers, ports and host info, and one-click "Add" for containers that are not on the dashboard yet.
-- Host discovery: web UIs running directly on the host (Webmin, Cockpit, a native AdGuard Home...) are found by a port scan of the host and listed in the same window, with "Add" too. If the Caddyfile is mounted, both kinds are adopted with their HTTPS subdomain instead of `host:port`.
+- Host discovery: web UIs running directly on the host (Webmin, Cockpit, a native AdGuard Home...) are found by a port scan of the host and listed in the same window (Server Apps), with "Add" too. If the Caddyfile is mounted, both kinds are adopted with their HTTPS subdomain instead of `host:port`.
 - XP shell: working Start menu, taskbar with window buttons, tray health icon, balloon notifications when a service goes down or comes back, draggable windows.
 - Explorer views (Tiles / Icons / Details), grouping, "problems first", search with `/` or `Ctrl+K` (Enter opens the first match), wallpapers, favicon (Clippy on Bliss, with a pixel-tuned variant that the SVG switches to at 16px) + installable web app manifest.
 
@@ -60,7 +60,7 @@ Apps installed on the host itself are invisible to Docker. The dashboard finds t
 
 ## Keyboard
 
-`/` or `Ctrl+K` search · `Enter` open first match · `R` refresh status · `M` Service Manager · `D` Docker · `1`/`2`/`3` Tiles/Icons/Details · `Esc` close.
+`/` or `Ctrl+K` search · `Enter` open first match · `R` refresh status · `M` Service Manager · `D` Server Apps · `1`/`2`/`3` Tiles/Icons/Details · `Esc` close.
 
 ## Deploy from the prebuilt image
 
