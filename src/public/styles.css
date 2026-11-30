@@ -578,3 +578,24 @@ a.port:hover { background: #316ac5; color: white; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ------------------------------------------------------------ shortcut context menu + settings gear */
+
+.ctx-menu {
+  position: fixed; z-index: 10000; min-width: 190px; padding: 2px; display: grid;
+  background: white; border: 1px solid #848484; box-shadow: 2px 2px 3px rgba(0, 0, 0, .35); font-size: 12px;
+}
+.ctx-menu[hidden] { display: none; }
+.ctx-title { padding: 3px 18px 4px; color: #6d6d6d; font-size: 11px; border-bottom: 1px solid #e3e1d6; margin-bottom: 2px; }
+.ctx-menu button { padding: 4px 18px; border: 0; background: transparent; text-align: left; font: inherit; cursor: default; }
+.ctx-menu button:hover, .ctx-menu button:focus { background: #316ac5; color: white; outline: none; }
+.ctx-menu hr { margin: 2px 1px; border: 0; border-top: 1px solid #c5c2b2; }
+.tile { position: relative; }
+.tile-gear {
+  position: absolute; right: 4px; bottom: 4px; width: 22px; height: 22px; display: grid; place-items: center;
+  border-radius: 3px; font-size: 13px; opacity: 0; transition: opacity .12s; cursor: pointer;
+}
+.tile:hover .tile-gear, .tile:focus-visible .tile-gear { opacity: .75; }
+.tile-gear:hover { opacity: 1 !important; background: rgba(255, 255, 255, .85); box-shadow: 0 0 0 1px #7f9db9; }
+@media (hover: none) { .tile-gear { opacity: .55; } }
+#win-manager.dirty .titlebar-title span:last-child::after { content: ' *'; }

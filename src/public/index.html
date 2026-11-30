@@ -193,6 +193,7 @@
           </fieldset>
           <div class="manager-actions">
             <button id="saveService" class="xp-button primary" type="submit">💾 Save</button>
+            <button id="revertService" class="xp-button" type="button" title="Undo unsaved changes: back to the last saved version" disabled>↩️ Cancel</button>
             <button id="deleteService" class="xp-button danger" type="button">🗑️ Delete</button>
             <button id="moveUp" class="xp-button" type="button" title="Move up">▲</button>
             <button id="moveDown" class="xp-button" type="button" title="Move down">▼</button>
@@ -311,6 +312,14 @@
     </div>
   </footer>
 
-  <script src="/app.js?v=__BUILD__" type="module"></script>
+      <div id="ctxMenu" class="ctx-menu" role="menu" hidden>
+      <div id="ctxTitle" class="ctx-title"></div>
+      <button type="button" role="menuitem" data-ctx="open"><b>Open</b></button>
+      <button type="button" role="menuitem" data-ctx="tab">Open in new tab</button>
+      <button type="button" role="menuitem" data-ctx="copy">Copy address</button>
+      <hr />
+      <button type="button" role="menuitem" data-ctx="edit">⚙️ Settings…</button>
+    </div>
+    <script src="/app.js?v=__BUILD__" type="module"></script>
 </body>
 </html>

@@ -108,6 +108,8 @@ You can:
 
 - create a service;
 - edit name, description, URL, category, icon, accent, proxy mode, and proxy path;
+- jump straight to a shortcut's settings: right-click it (long-press on touch) → Settings…, or the ⚙️ on its tile;
+- Cancel drops unsaved edits and reloads the last saved version (switching or closing with unsaved edits asks first);
 - delete services;
 - reorder shortcuts with ↑/↓.
 

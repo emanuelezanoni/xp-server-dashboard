@@ -198,6 +198,7 @@ function tileHtml(service) {
         <span class="tile-status" title="${attr(statusTitle(service.id))}"><i class="dot ${attr(level)}"></i><span>${escapeHtml(statusLabel(service.id))}</span></span>
       </span>
       ${service.proxy ? '<span class="tile-badge" title="Served under the dashboard URL">proxied</span>' : ''}
+      <span class="tile-gear" data-edit="${attr(service.id)}" role="button" tabindex="-1" title="Settings (or right-click the tile)" aria-label="Settings for ${attr(service.name)}">⚙️</span>
     </a>`;
 }
 
@@ -311,7 +312,7 @@ function renderHealth() {
 
 function renderStartMenu() {
   const pinned = state.services.slice(0, 8);
-  const item = (service) => `<a class="sm-item" href="${attr(serviceHref(service))}" ${service.proxy ? '' : 'target="_blank" rel="noreferrer"'}>${iconHtml(service, 'svc-icon small')}<span><strong>${escapeHtml(service.name)}</strong><small>${escapeHtml(service.description || '')}</small></span><i class="dot ${statusOf(service.id).level}"></i></a>`;
+  const item = (service) => `<a class="sm-item" data-id="${attr(service.id)}" href="${attr(serviceHref(service))}" ${service.proxy ? '' : 'target="_blank" rel="noreferrer"'}>${iconHtml(service, 'svc-icon small')}<span><strong>${escapeHtml(service.name)}</strong><small>${escapeHtml(service.description || '')}</small></span><i class="dot ${statusOf(service.id).level}"></i></a>`;
   $('#smPinned').innerHTML = pinned.map(item).join('');
   const groups = new Map();
   for (const service of state.services) {
@@ -434,6 +435,7 @@ const TIPS = [
   'Service Manager → Icon: Automatic finds a logo or the website icon by itself. The line under it says which one it picked.',
   'The Docker window lists containers that are not on the dashboard yet. One click adopts them.',
   'Saving in the Service Manager makes a YAML backup first. Undo by archaeology.',
+  'Right-click a shortcut (or long-press it, or hit its ⚙️) to jump straight to its settings.',
   'Problems first (View menu) floats offline services to the top.',
   'It looks like you are hovering over a paperclip. Bold choice.',
 ];
@@ -475,6 +477,8 @@ function openWindow(id) {
 function closeWindow(id) {
   const node = win(id);
   if (id === 'main') return minimizeWindow(id);
+  if (id === 'manager' && !confirmDiscard()) return undefined;
+  if (id === 'manager') setDirty(false);
   node.hidden = true;
   delete node.dataset.open;
   renderTaskButtons();
@@ -738,7 +742,12 @@ function blankService() {
   return { id: '', name: '', description: '', url: '', icon: '', category: 'Services', container: '', proxy: false, path: '', statusPath: '', accent: '' };
 }
 
-async function openManager(prefill = null) {
+async function openManager(prefill = null, editId = null) {
+  if (isOpen('manager') && state.dirty) {
+    if (!prefill && !editId) return openWindow('manager');
+    if (!confirmDiscard()) return openWindow('manager');
+  }
+  if (editId) state.selectedId = editId;
   openWindow('manager');
   try {
     const config = state.writesEnabled ? await api('/api/admin/config') : { services: state.services };
@@ -770,7 +779,7 @@ function renderAdminList() {
 
 el.adminList.addEventListener('click', (event) => {
   const button = event.target.closest('[data-id]');
-  if (button) selectService(button.dataset.id);
+  if (button && button.dataset.id !== state.selectedId && confirmDiscard()) selectService(button.dataset.id);
 });
 el.managerFilter.addEventListener('input', renderAdminList);
 
@@ -792,6 +801,7 @@ function selectService(id) {
   $('#moveUp').disabled = locked || !id;
   $('#moveDown').disabled = locked || !id;
   loadIconPicker(el.form.elements.icon.value);
+  setDirty(false);
   renderAdminList();
   updatePreview();
   setFormStatus(state.writesEnabled ? (id ? '' : 'New shortcut: fill in name and URL.') : 'Read-only: configure sign-in to edit.');
@@ -839,6 +849,7 @@ function loadIconPicker(icon) {
 function syncIconField() {
   const mode = state.iconMode || 'auto';
   const text = (key) => iconInputs[key].value.trim();
+  if (state.iconMode !== undefined) setDirty(true);
   el.form.elements.icon.value = {
     auto: '',
     logo: text('logo').toLowerCase(),
@@ -939,7 +950,25 @@ el.form.addEventListener('input', (event) => {
   }
   if (event.target.name === 'id') el.form.elements.id.dataset.touched = 'true';
   if (event.target.id === 'accentPicker') el.form.elements.accent.value = event.target.value;
+  setDirty(true);
   updatePreview();
+});
+
+/* Unsaved edits: Revert reloads the last saved version; switching or closing asks first. */
+function setDirty(dirty) {
+  state.dirty = dirty;
+  $('#revertService').disabled = !dirty || !state.writesEnabled || state.saving;
+  $('#win-manager').classList.toggle('dirty', dirty);
+  if (dirty) setFormStatus('Unsaved changes.');
+}
+
+function confirmDiscard() {
+  return !state.dirty || confirm('Discard the unsaved changes to this shortcut?');
+}
+
+$('#revertService').addEventListener('click', () => {
+  selectService(state.admin.some((item) => item.id === state.selectedId) ? state.selectedId : null);
+  setFormStatus('Changes discarded: back to the last saved version.');
 });
 
 el.form.addEventListener('submit', (event) => {
@@ -984,6 +1013,7 @@ $('#moveUp').addEventListener('click', () => moveSelected(-1).catch((error) => s
 $('#moveDown').addEventListener('click', () => moveSelected(1).catch((error) => setFormStatus(error.message, true)));
 
 $('#newService').addEventListener('click', () => {
+  if (!confirmDiscard()) return;
   delete el.form.elements.id.dataset.touched;
   selectService(null);
   el.form.elements.name.focus();
@@ -1103,6 +1133,73 @@ el.dockerRows.addEventListener('click', (event) => {
     ? `It looks like you're adopting ${s.name}. Filed under ${s.category}: check the URL, then Save.`
     : `It looks like you're adopting ${s.name}. Pick a category, check the URL, then Save.`);
   if (!s.category) el.form.elements.category.focus();
+});
+
+/* ---------------------------------------------------------------- shortcut context menu */
+
+// Right-click (or long-press on touch, or the ⚙️ on a tile) any shortcut: open it, or jump to its settings.
+const ctx = { menu: $('#ctxMenu'), id: null, press: null };
+
+function showContextMenu(id, x, y) {
+  const service = state.services.find((item) => item.id === id);
+  if (!service) return;
+  ctx.id = id;
+  $('#ctxTitle').textContent = service.name;
+  ctx.menu.hidden = false;
+  const { width, height } = ctx.menu.getBoundingClientRect();
+  ctx.menu.style.left = `${Math.max(4, Math.min(x, innerWidth - width - 4))}px`;
+  ctx.menu.style.top = `${Math.max(4, Math.min(y, innerHeight - height - 4))}px`;
+  ctx.menu.querySelector('[data-ctx="edit"]').focus();
+}
+function hideContextMenu() { ctx.menu.hidden = true; ctx.id = null; }
+
+function editService(id) {
+  hideContextMenu();
+  toggleStart(false);
+  openManager(null, id);
+}
+
+document.addEventListener('contextmenu', (event) => {
+  const target = event.target.closest('.tile[data-id], .details-table tr[data-id], .sm-item[data-id]');
+  if (!target) return hideContextMenu();
+  event.preventDefault();
+  showContextMenu(target.dataset.id, event.clientX, event.clientY);
+});
+document.addEventListener('pointerdown', (event) => {
+  if (!ctx.menu.hidden && !ctx.menu.contains(event.target)) hideContextMenu();
+  if (event.pointerType !== 'touch') return;
+  const target = event.target.closest('.tile[data-id], .details-table tr[data-id], .sm-item[data-id]');
+  if (!target) return;
+  clearTimeout(ctx.press);
+  ctx.press = setTimeout(() => { ctx.pressed = true; showContextMenu(target.dataset.id, event.clientX, event.clientY); }, 550);
+});
+['pointerup', 'pointercancel', 'pointermove'].forEach((type) => document.addEventListener(type, (event) => {
+  if (type === 'pointermove' && event.pointerType === 'touch' && Math.abs(event.movementX) + Math.abs(event.movementY) < 4) return;
+  clearTimeout(ctx.press);
+}));
+// A long-press must not also follow the link; the gear never does.
+document.addEventListener('click', (event) => {
+  const gear = event.target.closest('[data-edit]');
+  if (gear) { event.preventDefault(); event.stopPropagation(); editService(gear.dataset.edit); return; }
+  if (ctx.pressed) { ctx.pressed = false; if (event.target.closest('[data-id]')) event.preventDefault(); }
+}, true);
+document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !ctx.menu.hidden) { event.stopPropagation(); hideContextMenu(); } }, true);
+addEventListener('blur', hideContextMenu);
+addEventListener('resize', hideContextMenu);
+
+ctx.menu.addEventListener('click', (event) => {
+  const action = event.target.closest('[data-ctx]')?.dataset.ctx;
+  const service = state.services.find((item) => item.id === ctx.id);
+  if (!action || !service) return;
+  if (action === 'edit') return editService(service.id);
+  hideContextMenu();
+  if (action === 'open') {
+    if (service.proxy) location.href = serviceHref(service);
+    else open(serviceHref(service), '_blank', 'noreferrer');
+  }
+  if (action === 'tab') open(serviceHref(service), '_blank', 'noreferrer');
+  if (action === 'copy') navigator.clipboard?.writeText(service.url).then(() => clippySay(`Copied ${service.url}`)).catch(() => {});
+  return undefined;
 });
 
 /* ---------------------------------------------------------------- clippy + balloon + clock */
