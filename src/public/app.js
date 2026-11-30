@@ -1099,7 +1099,10 @@ el.dockerRows.addEventListener('click', (event) => {
   for (let n = 2; state.services.some((svc) => svc.id === id); n += 1) id = `${s.id}-${n}`;
   delete el.form.elements.id.dataset.touched;
   openManager({ id, name: s.name, description: s.description, url: s.url || `http://${location.hostname}:${s.port || 80}`, icon: s.icon, category: s.category, container: s.container });
-  clippySay(`It looks like you're adopting ${s.name}. Check the URL, then Save.`);
+  clippySay(s.category
+    ? `It looks like you're adopting ${s.name}. Filed under ${s.category}: check the URL, then Save.`
+    : `It looks like you're adopting ${s.name}. Pick a category, check the URL, then Save.`);
+  if (!s.category) el.form.elements.category.focus();
 });
 
 /* ---------------------------------------------------------------- clippy + balloon + clock */

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { ConfigStore, normalizeIcon, normalizeService } from '../src/config-store.js';
-import { parseDockerHost, summarizeContainer, resolveSharedNetworks, matchContainer, suggestService, imageBase, createDockerClient } from '../src/docker.js';
+import { parseDockerHost, summarizeContainer, resolveSharedNetworks, matchContainer, suggestService, imageBase, createDockerClient, guessCategory } from '../src/docker.js';
 import { createIconStore, resolveSlug, normalizeSvg } from '../src/icons.js';
 import { iconCandidates, manifestCandidates, decodeDataUri, sniffImage, faviconSite, isDomain, createFaviconStore } from '../src/favicons.js';
 import { findProxiedService } from '../src/proxy-router.js';
@@ -178,6 +178,16 @@ assert.equal(portainer.name, 'Portainer CE');
 assert.equal(portainer.category, 'System');
 assert.equal(suggestService(containers[4], '10.0.0.2').url, 'http://10.0.0.2:8081');
 assert.equal(suggestService(containers[4], '').url, null, 'no link host: the browser fills in its own');
+// Categories: label wins; a known app joins the category its siblings already use; unknown apps get none (never "Docker").
+const catalog = [{ id: 'jellyfin', category: 'Media' }, { id: 'sonarr', category: 'Servarr' }, { id: 'radarr', category: 'Servarr' }, { id: 'odd', icon: 'lidarr', category: 'Elsewhere' }];
+const fake = (image, labels = {}) => ({ imageBase: imageBase(image), name: imageBase(image), composeService: null, labels });
+assert.equal(guessCategory(fake('ghcr.io/seerr-team/seerr:latest'), catalog), 'Media', 'seerr files with jellyfin');
+assert.equal(guessCategory(fake('lscr.io/linuxserver/prowlarr'), catalog), 'Servarr', 'majority category of the family');
+assert.equal(guessCategory(fake('lscr.io/linuxserver/prowlarr'), []), 'Downloads', 'family name when the catalog has no sibling');
+assert.equal(guessCategory(fake('portainer/portainer-ce'), catalog), 'System');
+assert.equal(guessCategory(fake('nginx'), catalog), '', 'unknown app: no category');
+assert.equal(guessCategory(fake('nginx', { category: 'Web' }), catalog), 'Web', 'xp.category label wins');
+assert.equal(suggestService(containers[4], '10.0.0.2').category, '', 'adopted unknown apps are never filed under Docker');
 
 // Docker client against a fake Engine API: only GETs, overview links services and flags new containers.
 const methods = [];

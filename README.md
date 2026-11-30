@@ -40,6 +40,8 @@ labels:
   xp.hide: "true"   # never suggest this container
 ```
 
+Adopted containers get a category without labels too: well-known apps join the category their siblings already use in the catalog (Seerr goes where Jellyfin is, Prowlarr where Sonarr is), else their family name (Media, Downloads, Network, System, Productivity); unknown apps start with no category, never a catch-all "Docker" group.
+
 `DOCKER_LINK_HOST` sets the host used for links to published ports (defaults to the hostname in the browser). The Docker view is admin-only (it needs sign-in).
 
 ## Keyboard

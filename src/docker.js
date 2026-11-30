@@ -78,7 +78,43 @@ export function matchContainer(service, containers) {
   return prefixed[0] || null;
 }
 
-export function suggestService(container, linkHost) {
+// Well-known apps grouped by family, to file an adopted container somewhere sensible instead of a "Docker" bucket.
+// The family name is only a fallback: if the catalog already files a sibling (sonarr under "Servarr"), it goes there.
+const FAMILIES = {
+  Media: ['jellyfin', 'jellyseerr', 'seerr', 'overseerr', 'plex', 'emby', 'navidrome', 'immich', 'immich-server', 'audiobookshelf', 'kavita', 'komga', 'photoprism', 'tautulli', 'lyrion', 'airsonic', 'calibre-web', 'stash', 'jellystat', 'wizarr'],
+  Downloads: ['sonarr', 'radarr', 'lidarr', 'readarr', 'whisparr', 'prowlarr', 'bazarr', 'jackett', 'flaresolverr', 'qbittorrent', 'qbittorrent-nox', 'transmission', 'deluge', 'sabnzbd', 'nzbget', 'tdarr', 'unpackerr', 'recyclarr', 'autobrr', 'slskd', 'pinchflat', 'metube'],
+  Network: ['adguard', 'adguardhome', 'adguard-home', 'pihole', 'nginx-proxy-manager', 'caddy', 'traefik', 'wg-easy', 'wireguard', 'tailscale', 'gluetun', 'unbound', 'cloudflared'],
+  System: ['portainer', 'portainer-ce', 'uptime-kuma', 'netdata', 'glances', 'dozzle', 'watchtower', 'syncthing', 'ntfy', 'gotify', 'grafana', 'prometheus', 'cockpit', 'beszel', 'scrutiny', 'duplicati', 'kopia', 'openclaw'],
+  Productivity: ['vikunja', 'paperless-ngx', 'paperless', 'nextcloud', 'bookstack', 'outline', 'joplin', 'trilium', 'memos', 'linkding', 'freshrss', 'miniflux', 'mealie', 'actual', 'firefly-iii', 'vaultwarden', 'stirling-pdf', 'it-tools', 'gitea', 'forgejo', 'code-server', 'aldine'],
+};
+const FAMILY_OF = new Map(Object.entries(FAMILIES).flatMap(([family, apps]) => apps.map((app) => [app, family])));
+
+export function appFamily(...names) {
+  for (const raw of names) {
+    const name = String(raw || '').toLowerCase();
+    if (!name) continue;
+    if (FAMILY_OF.has(name)) return FAMILY_OF.get(name);
+    const prefix = name.split(/[-_.]/)[0];
+    if (FAMILY_OF.has(prefix)) return FAMILY_OF.get(prefix);
+  }
+  return null;
+}
+
+// xp.category label, else the catalog category most used by the same family, else the family name, else ''.
+export function guessCategory(container, services = []) {
+  if (container.labels.category) return container.labels.category;
+  const family = appFamily(container.imageBase, container.composeService, container.name);
+  if (!family) return '';
+  const counts = new Map();
+  for (const service of services) {
+    if (appFamily(service.id, service.icon, service.container) !== family) continue;
+    const category = service.category || 'Services';
+    counts.set(category, (counts.get(category) || 0) + 1);
+  }
+  return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] || family;
+}
+
+export function suggestService(container, linkHost, services = []) {
   const { labels } = container;
   const base = container.composeService || container.name;
   const id = (labels.service || base).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'service';
@@ -95,7 +131,7 @@ export function suggestService(container, linkHost) {
     url,
     port: port ? port.public : null,
     icon: labels.icon || container.imageBase.replace(/[^a-z0-9-]/g, '-') || 'window',
-    category: labels.category || 'Docker',
+    category: guessCategory(container, services),
     container: container.name,
   };
 }
@@ -203,7 +239,7 @@ export function createDockerClient({ dockerHost = process.env.DOCKER_HOST, linkH
       // Only containers with something to open (a published TCP port or an xp.url label) are worth adopting.
       suggestion: linked.has(container.name) || container.hidden || !(container.labels.url || container.ports.some((port) => port.type === 'tcp'))
         ? null
-        : suggestService(container, linkHost),
+        : suggestService(container, linkHost, services),
     }));
     return { enabled: current.enabled, error: current.error || null, stale: Boolean(current.stale), info: current.info, linkHost: linkHost || null, containers, byService };
   }
