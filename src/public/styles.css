@@ -381,6 +381,10 @@ legend { padding: 0 4px; color: #0046d5; }
 .mono { font-family: Consolas, 'Lucida Console', monospace; font-size: 11px; }
 .port { display: inline-block; margin: 1px 2px 1px 0; padding: 0 5px; border: 1px solid #b7c8e6; border-radius: 8px; background: #eef4ff; font-size: 11px; text-decoration: none; }
 a.port:hover { background: #316ac5; color: white; }
+.port.public { border-color: #8fc28f; background: #eefbe9; }
+.docker-table tr.docker-group td { padding: 6px 8px 4px; background: linear-gradient(#f6f8fd, #e4ebf8); border-top: 1px solid #c3d0ea; border-bottom: 1px solid #c3d0ea; color: #1c3f8f; }
+.docker-table tr.docker-group:hover td { background: linear-gradient(#f6f8fd, #e4ebf8); }
+.docker-table tr.docker-group small { color: var(--muted); }
 .via { color: var(--muted); font-size: 11px; margin-left: 2px; white-space: nowrap; }
 .linked { display: inline-flex; align-items: center; margin-right: 6px; white-space: nowrap; }
 

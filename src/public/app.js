@@ -339,6 +339,7 @@ async function loadConfig() {
   state.services = config.services || [];
   state.writesEnabled = Boolean(config.writesEnabled);
   state.dockerEnabled = Boolean(config.dockerEnabled);
+  state.hostScanEnabled = Boolean(config.hostScanEnabled);
   const theme = config.theme || {};
   el.title.textContent = config.title;
   document.body.dataset.wallpaper = prefs.wallpaper || theme.wallpaper || 'bliss';
@@ -352,7 +353,7 @@ async function loadConfig() {
     ? '✏️ Live editing on (YAML backups on every save)'
     : config.configWritable === false ? '🔏 Config is read-only for the server' : '🔏 Editing locked until auth is configured';
   $('#aboutVersion').textContent = `Version ${config.version || '?'} · build ${config.build || 'dev'} · running since ${config.startedAt ? new Date(config.startedAt).toLocaleString() : '?'}`;
-  $$('[data-docker]').forEach((node) => { node.hidden = !state.dockerEnabled; });
+  $$('[data-docker]').forEach((node) => { node.hidden = !state.dockerEnabled && !state.hostScanEnabled; });
   $$('[data-admin]').forEach((node) => { node.disabled = !state.writesEnabled; });
   if (theme.clippy === false) prefs.clippy = false;
   el.clippy.hidden = !prefs.clippy;
@@ -389,17 +390,43 @@ async function loadDocker(fresh = false) {
   } catch (error) {
     state.docker = { enabled: true, error: error.message, containers: [] };
   }
-  const running = state.docker.containers.filter((c) => c.state === 'running').length;
-  const unlisted = state.docker.containers.filter((c) => c.suggestion && c.state === 'running' && c.ports.length).length;
-  el.dockerSummary.hidden = false;
-  el.dockerSummary.textContent = state.docker.error
-    ? `🐳 Docker: ${state.docker.error}`
-    : `🐳 ${running}/${state.docker.containers.length} containers running${unlisted ? ` · ${unlisted} not on the dashboard` : ''}`;
-  el.trayDocker.hidden = false;
-  el.trayDocker.title = el.dockerSummary.textContent;
+  updateDiscoverySummary();
   $('#containerList').innerHTML = state.docker.containers.map((c) => `<option value="${attr(c.name)}">${attr(c.image)}</option>`).join('');
   if (isOpen('docker')) renderDocker();
   return state.docker;
+}
+
+// Web UIs running directly on the host (Webmin, Cockpit, ...): the server scans the host's ports.
+async function loadHost(fresh = false) {
+  if (!state.hostScanEnabled) return null;
+  state.hostLoading = true;
+  if (isOpen('docker')) renderDocker();
+  try {
+    state.host = await api(`/api/admin/host${fresh ? '?fresh=1' : ''}`);
+  } catch (error) {
+    state.host = { enabled: true, error: error.message, services: [] };
+  } finally {
+    state.hostLoading = false;
+  }
+  updateDiscoverySummary();
+  if (isOpen('docker')) renderDocker();
+  return state.host;
+}
+
+function updateDiscoverySummary() {
+  const containers = state.docker?.containers || [];
+  const running = containers.filter((c) => c.state === 'running').length;
+  const unlisted = containers.filter((c) => c.suggestion && c.state === 'running' && c.ports.length).length
+    + (state.host?.services || []).filter((h) => h.suggestion).length;
+  const parts = [];
+  if (state.docker) parts.push(state.docker.error ? `🐳 Docker: ${state.docker.error}` : `🐳 ${running}/${containers.length} containers running`);
+  if (state.host?.services?.length) parts.push(`🖥️ ${state.host.services.length} host apps`);
+  if (unlisted) parts.push(`${unlisted} not on the dashboard`);
+  if (!parts.length) return;
+  el.dockerSummary.hidden = false;
+  el.dockerSummary.textContent = parts.join(' · ');
+  el.trayDocker.hidden = false;
+  el.trayDocker.title = el.dockerSummary.textContent;
 }
 
 /* ---------------------------------------------------------------- notifications + clippy */
@@ -730,7 +757,7 @@ document.addEventListener('keydown', (event) => {
   const key = event.key.toLowerCase();
   if (key === 'r') commands['refresh-status']();
   else if (key === 'm') openManager();
-  else if (key === 'd' && state.dockerEnabled) openDocker();
+  else if (key === 'd' && (state.dockerEnabled || state.hostScanEnabled)) openDocker();
   else if (key === '1') setView('tiles');
   else if (key === '2') setView('icons');
   else if (key === '3') setView('details');
@@ -1026,7 +1053,10 @@ async function refreshAfterWrite(selectedId, message) {
   selectService(selectedId || state.admin[0]?.id || null);
   setFormStatus(message);
   loadStatus();
+  // The server re-probes right after a save; pick up the fresh dot without waiting 30 s.
+  setTimeout(loadStatus, 2500);
   if (state.dockerEnabled) loadDocker();
+  if (state.hostScanEnabled) loadHost();
 }
 
 function setFormStatus(text, error = false) {
@@ -1053,10 +1083,11 @@ async function withBusy(task) {
 /* ---------------------------------------------------------------- docker window */
 
 async function openDocker() {
-  if (!state.dockerEnabled) return;
+  if (!state.dockerEnabled && !state.hostScanEnabled) return;
   openWindow('docker');
-  if (!state.docker) el.dockerRows.innerHTML = '<tr><td colspan="6" class="docker-empty">Asking the whale…</td></tr>';
+  if (!state.docker && state.dockerEnabled) el.dockerRows.innerHTML = '<tr><td colspan="6" class="docker-empty">Asking the whale…</td></tr>';
   renderDocker();
+  if (state.hostScanEnabled && !state.host) loadHost();
   await loadDocker(true);
 }
 
@@ -1064,7 +1095,8 @@ function portLinks(container) {
   const host = state.docker?.linkHost || location.hostname;
   const via = container.network?.kind === 'container' ? `<small class="via" title="Shares the network of ${attr(container.network.via)}">via ${escapeHtml(container.network.via)}</small>` : '';
   if (container.network?.kind === 'host') return '<small class="via" title="network_mode: host, listens directly on the host">host network</small>';
-  return container.ports.map((port) => {
+  const front = container.publicUrl ? `<a class="port public" href="${attr(container.publicUrl)}" target="_blank" rel="noreferrer" title="Through Caddy">🔒 ${escapeHtml(new URL(container.publicUrl).hostname.split('.')[0])}</a> ` : '';
+  return front + container.ports.map((port) => {
     if (port.type !== 'tcp') return `<span class="port">${port.public}/${port.type}</span>`;
     const scheme = [443, 8443, 9443].includes(port.private) ? 'https' : 'http';
     return `<a class="port" href="${attr(`${scheme}://${host}:${port.public}`)}" target="_blank" rel="noreferrer" title="→ ${port.private}">${port.public}</a>`;
@@ -1073,7 +1105,10 @@ function portLinks(container) {
 
 function renderDocker() {
   const data = state.docker;
-  if (!data) return;
+  if (!data) {
+    if (!state.dockerEnabled && state.hostScanEnabled) el.dockerRows.innerHTML = hostRows(el.dockerSearch.value.trim().toLowerCase());
+    return;
+  }
   const info = data.info;
   el.dockerInfo.innerHTML = data.error
     ? `<span class="docker-error">⚠️ ${escapeHtml(data.error)}${data.stale ? ' (showing last known state)' : ''}</span>`
@@ -1110,6 +1145,45 @@ function renderDocker() {
       <td>${dash}</td>
     </tr>`;
   }).join('') || '<tr><td colspan="6" class="docker-empty">No containers match.</td></tr>';
+  if (state.hostScanEnabled) el.dockerRows.insertAdjacentHTML('beforeend', hostRows(q));
+}
+
+function hostRows(q) {
+  const head = (text) => `<tr class="docker-group"><td colspan="6">🖥️ <b>On the host</b> <small>(not in a container${state.host?.target ? `, ports of ${escapeHtml(state.host.target)}` : ''})</small>${text ? ` · ${text}` : ''}</td></tr>`;
+  if (!state.host) return head('<span class="tp-muted">Scanning ports…</span>');
+  if (state.host.error) return head(`<span class="docker-error">⚠️ ${escapeHtml(state.host.error)}</span>`);
+  if (state.dockerFilter === 'stopped') return '';
+  const rows = state.host.services.filter((h) => {
+    if (state.dockerFilter === 'new' && !h.suggestion) return false;
+    return !q || `${h.name} ${h.title} ${h.server} ${h.ports.map((p) => p.port).join(' ')}`.toLowerCase().includes(q);
+  });
+  const meta = [
+    state.hostLoading ? 'rescanning…' : state.host.scannedAt && `scanned ${new Date(state.host.scannedAt).toLocaleTimeString()}`,
+    state.host.caddy?.error && `⚠️ ${escapeHtml(state.host.caddy.error)}`,
+  ].filter(Boolean).join(' · ');
+  return head(`<span class="tp-muted">${meta}</span>`) + (rows.map((h) => {
+    const linked = h.services.map((id) => state.services.find((s) => s.id === id)).filter(Boolean);
+    const dash = linked.length
+      ? linked.map((s) => `<span class="linked">${iconHtml(s, 'svc-icon tiny')}${escapeHtml(s.name)}</span>`).join(' ')
+      : h.suggestion && state.writesEnabled
+        ? `<button type="button" class="xp-button small primary" data-adopt-host="${attr(h.key)}">➕ Add</button>`
+        : '<span class="tp-muted">—</span>';
+    const ports = h.ports.map((p) => {
+      const href = `${p.scheme}://${state.host.target}:${p.port}`;
+      return `<a class="port" href="${attr(state.docker?.linkHost ? `${p.scheme}://${state.docker.linkHost}:${p.port}` : href)}" target="_blank" rel="noreferrer" title="${attr(p.scheme.toUpperCase())} · HTTP ${p.status}">${p.port}</a>`;
+    }).join(' ');
+    const front = h.ports.find((p) => p.url);
+    const frontLink = front ? `<a class="port public" href="${attr(front.url)}" target="_blank" rel="noreferrer" title="Through Caddy">🔒 ${escapeHtml(new URL(front.url).hostname.split('.')[0])}</a> ` : '';
+    const what = [h.server, h.title].filter(Boolean).join(' · ') || '—';
+    return `<tr data-level="up" class="host-row">
+      <td><i class="dot up" title="listening"></i></td>
+      <td><strong>${escapeHtml(h.name)}</strong><small>host</small></td>
+      <td class="mono" title="${attr(what)}">${escapeHtml(what.length > 42 ? `${what.slice(0, 41)}…` : what)}</td>
+      <td>${frontLink}${ports}</td>
+      <td>Listening</td>
+      <td>${dash}</td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="6" class="docker-empty">Nothing else answers HTTP on the host.</td></tr>');
 }
 
 $$('[data-docker-filter]').forEach((button) => button.addEventListener('click', () => {
@@ -1118,8 +1192,21 @@ $$('[data-docker-filter]').forEach((button) => button.addEventListener('click', 
   renderDocker();
 }));
 el.dockerSearch.addEventListener('input', renderDocker);
-$('#dockerRefresh').addEventListener('click', () => loadDocker(true));
+$('#dockerRefresh').addEventListener('click', () => { loadDocker(true); if (state.hostScanEnabled) loadHost(true); });
 el.dockerRows.addEventListener('click', (event) => {
+  const hostButton = event.target.closest('[data-adopt-host]');
+  if (hostButton) {
+    const found = state.host?.services.find((h) => h.key === hostButton.dataset.adoptHost);
+    if (!found?.suggestion) return;
+    const s = found.suggestion;
+    let id = s.id;
+    for (let n = 2; state.services.some((svc) => svc.id === id); n += 1) id = `${s.id}-${n}`;
+    delete el.form.elements.id.dataset.touched;
+    openManager({ id, name: s.name, description: s.description, url: s.url, icon: s.icon, category: s.category });
+    clippySay(`It looks like ${s.name} runs right on the host. ${s.category ? `Filed under ${s.category}` : 'Pick a category'}, check the URL, then Save.`);
+    if (!s.category) el.form.elements.category.focus();
+    return;
+  }
   const button = event.target.closest('[data-adopt]');
   if (!button) return;
   const container = state.docker.containers.find((c) => c.name === button.dataset.adopt);
@@ -1237,6 +1324,7 @@ try {
 await loadStatus();
 if (state.firstStatus) setTimeout(loadStatus, 2500);
 loadDocker();
+loadHost();
 setInterval(loadStatus, 30000);
 setInterval(() => { if (state.dockerEnabled) loadDocker(); }, 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) loadStatus(); });

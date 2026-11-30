@@ -8,6 +8,7 @@ import { createAuth, trustProxySetting } from './auth.js';
 import { createConfigBackedProxy } from './proxy-router.js';
 import { createStatusMonitor } from './status.js';
 import { createDockerClient } from './docker.js';
+import { createHostScanner } from './hostscan.js';
 import { createIconStore, normalizeSvg } from './icons.js';
 import { createFaviconStore, faviconSite, isDomain } from './favicons.js';
 
@@ -32,6 +33,7 @@ await configStore.prepare();
 await configStore.load();
 const status = createStatusMonitor(configStore, { enabled: process.env.STATUS_CHECKS !== 'false' });
 const docker = createDockerClient();
+const hostScan = createHostScanner();
 const icons = createIconStore({
   cacheDir: process.env.ICON_CACHE_DIR || path.join(path.dirname(configStore.configPath), 'icons'),
   remote: process.env.ICON_REMOTE !== 'false',
@@ -50,6 +52,7 @@ const capabilities = () => ({
   writesEnabled: auth.writesEnabled && configStore.writable,
   configWritable: configStore.writable,
   dockerEnabled: docker.enabled && auth.writesEnabled,
+  hostScanEnabled: hostScan.enabled && auth.writesEnabled,
   ...version,
 });
 
@@ -117,7 +120,27 @@ app.use('/api/admin', auth.requireAdmin);
 app.get('/api/admin/docker', async (req, res) => {
   if (!docker.enabled) return res.json({ enabled: false, containers: [], byService: {} });
   if (req.query.fresh === '1') await docker.state({ fresh: true });
-  return res.json(await docker.overview(configStore.get().services));
+  const overview = await docker.overview(configStore.get().services);
+  // A container fronted by Caddy is adopted with its HTTPS subdomain rather than host:port.
+  const { index: caddy } = await hostScan.caddyIndex();
+  for (const container of overview.containers) {
+    const publicUrl = caddy.forContainer(container);
+    if (!publicUrl) continue;
+    container.publicUrl = publicUrl;
+    if (container.suggestion && !container.labels.url) container.suggestion.url = publicUrl;
+  }
+  return res.json(overview);
+});
+
+// Web UIs listening directly on the host (not in containers): port scan of the configured host + Caddyfile.
+app.get('/api/admin/host', async (req, res) => {
+  if (!hostScan.enabled) return res.json({ enabled: false, services: [] });
+  const containerPorts = new Set();
+  if (docker.enabled) {
+    const current = await docker.state().catch(() => ({ containers: [] }));
+    for (const container of current.containers || []) for (const port of container.ports) containerPorts.add(port.public);
+  }
+  return res.json(await hostScan.overview(configStore.get().services, { containerPorts, fresh: req.query.fresh === '1' }));
 });
 
 // Preview of a favicon before the service is saved. Admin-only: admins can already point services anywhere.
@@ -138,6 +161,7 @@ app.get('/api/admin/config', (_req, res) => {
 app.post('/api/admin/config', async (req, res) => {
   try {
     const saved = await configStore.save(req.body, { reason: 'admin-config' });
+    if (status.snapshot().enabled) status.refresh().catch(() => {});
     res.json({ ok: true, config: { ...configStore.safeConfig({ includeAdmin: true }), services: saved.services } });
   } catch (error) {
     res.status(400).json({ ok: false, error: error.message });
@@ -149,6 +173,7 @@ app.post('/api/admin/services', async (req, res) => {
     const service = normalizeService(req.body);
     const current = configStore.get();
     await configStore.save({ ...current, services: [...current.services, service] }, { reason: `add-${service.id}` });
+    if (status.snapshot().enabled) status.refresh().catch(() => {});
     res.status(201).json({ ok: true, service });
   } catch (error) {
     res.status(400).json({ ok: false, error: error.message });
@@ -164,6 +189,7 @@ app.put('/api/admin/services/:id', async (req, res) => {
     const services = current.services.slice();
     services[index] = service;
     await configStore.save({ ...current, services }, { reason: `edit-${service.id}` });
+    if (status.snapshot().enabled) status.refresh().catch(() => {});
     res.json({ ok: true, service });
   } catch (error) {
     res.status(400).json({ ok: false, error: error.message });

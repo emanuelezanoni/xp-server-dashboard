@@ -21,6 +21,7 @@ The goal is to stop memorizing `ip:port` pairs without touching real server conf
 - WebSocket proxying with auth enforced on upgrades.
 - Icons without guesswork: the Service Manager has an Icon picker (Automatic / App logo / Website icon / Image / Emoji) and says in words which source it is showing. Automatic = the [dashboardicons.com](https://dashboardicons.com) logo named like the service ID, else the site's own favicon (`<link rel="icon">`, web manifest, `/favicon.ico`), else 🪟. Logos and favicons are fetched server-side once and cached in `config/icons/`.
 - Docker discovery (read-only): container state on every card, a Docker window with all containers, ports and host info, and one-click "Add" for containers that are not on the dashboard yet.
+- Host discovery: web UIs running directly on the host (Webmin, Cockpit, a native AdGuard Home...) are found by a port scan of the host and listed in the same window, with "Add" too. If the Caddyfile is mounted, both kinds are adopted with their HTTPS subdomain instead of `host:port`.
 - XP shell: working Start menu, taskbar with window buttons, tray health icon, balloon notifications when a service goes down or comes back, draggable windows.
 - Explorer views (Tiles / Icons / Details), grouping, "problems first", search with `/` or `Ctrl+K` (Enter opens the first match), wallpapers, favicon (Clippy on Bliss, with a pixel-tuned variant that the SVG switches to at 16px) + installable web app manifest.
 
@@ -43,6 +44,19 @@ labels:
 Adopted containers get a category without labels too: well-known apps join the category their siblings already use in the catalog (Seerr goes where Jellyfin is, Prowlarr where Sonarr is), else their family name (Media, Downloads, Network, System, Productivity); unknown apps start with no category, never a catch-all "Docker" group.
 
 `DOCKER_LINK_HOST` sets the host used for links to published ports (defaults to the hostname in the browser). The Docker view is admin-only (it needs sign-in).
+
+## Host discovery
+
+Apps installed on the host itself are invisible to Docker. The dashboard finds them with a TCP connect scan of one host (`HOST_SCAN_TARGET`, default `DOCKER_LINK_HOST`), then a single `GET /` on each open port (TLS first, certificates not verified: admin UIs are self-signed) to read the page title and name the app. Ports published by containers stay in the Docker rows; ports that do not speak HTTP, or answer `/` with an API error, are skipped; well-known non-web ports (SSH, DNS, databases, ...) are never probed. A full scan takes ~10 s on a LAN and is cached for 5 minutes (Refresh forces a new one). Admin-only, like the Docker view.
+
+| Variable | Default | |
+|---|---|---|
+| `HOST_SCAN_TARGET` | `DOCKER_LINK_HOST` | Host to scan. Empty = host discovery off. |
+| `HOST_SCAN_PORTS` | `1-65535` | Ports or ranges, e.g. `80,443,8000-10000`. |
+| `HOST_SCAN_EXCLUDE` | | Ports never to touch. |
+| `HOST_ADDRESSES` | | Other addresses of the same host (e.g. its Tailscale IP), so catalog URLs using them count as "already on the dashboard". |
+| `HOST_SCAN` | `true` | `false` turns it off. |
+| `CADDYFILE` | | Path of a read-only mounted Caddyfile. Site blocks and their `reverse_proxy` upstreams map host ports and containers to their HTTPS subdomain. |
 
 ## Keyboard
 

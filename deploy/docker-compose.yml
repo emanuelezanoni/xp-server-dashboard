@@ -22,8 +22,13 @@ services:
       DOCKER_HOST: tcp://docker-proxy:2375
       # Host used to build links for discovered containers (defaults to the hostname in your browser).
       # DOCKER_LINK_HOST: 192.168.1.10
+      # Host discovery (web UIs not in containers): scans DOCKER_LINK_HOST unless HOST_SCAN_TARGET is set.
+      # HOST_ADDRESSES: 100.64.0.10
+      # CADDYFILE: /app/caddy/Caddyfile
     volumes:
       - ./config:/app/config
+      # Optional: adopt services with their Caddy subdomain instead of host:port.
+      # - /path/to/Caddyfile:/app/caddy/Caddyfile:ro
       # Optional: original Clippy sprite, kept out of the public image.
       # - ./clippy.png:/app/src/public/assets/clippy.png:ro
     depends_on:

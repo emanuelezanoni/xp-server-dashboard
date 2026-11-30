@@ -10,6 +10,7 @@ import { iconCandidates, manifestCandidates, decodeDataUri, sniffImage, faviconS
 import { findProxiedService } from '../src/proxy-router.js';
 import { createAuth, trustProxySetting } from '../src/auth.js';
 import { createStatusMonitor } from '../src/status.js';
+import { parsePortSpec, parseHttpResponse, identify, looksLikeWebUi, parseCaddyfile, createCaddyIndex, catalogPorts, scanPorts, probeHttp, createHostScanner } from '../src/hostscan.js';
 
 // Proxy matching: segment boundary + longest prefix wins.
 const services = [
@@ -266,6 +267,106 @@ try {
 } finally {
   site.close();
   await rm(favTmp, { recursive: true, force: true });
+}
+
+// Host discovery: port specs, HTTP parsing, app identification, Caddyfile, scanning a fake host.
+assert.deepEqual(parsePortSpec('80, 443,8000-8002'), [80, 443, 8000, 8001, 8002]);
+assert.equal(parsePortSpec('1-65535').length, 65535);
+assert.throws(() => parsePortSpec('0-5'), /Invalid/);
+assert.throws(() => parsePortSpec('abc'), /Invalid/);
+const webminPage = parseHttpResponse(Buffer.from('HTTP/1.0 200 Document follows\r\nServer: MiniServ\r\n\r\n<html><head><title>Login to Webmin</title></head></html>'));
+assert.equal(webminPage.status, 200);
+assert.equal(webminPage.server, 'MiniServ');
+assert.equal(identify(webminPage).slug, 'webmin');
+const cockpitPage = parseHttpResponse(Buffer.from('HTTP/1.1 200 OK\r\nSet-Cookie: cockpit=deleted; PATH=/\r\n\r\n<title>Loading...</title>'));
+assert.equal(identify(cockpitPage).slug, 'cockpit', 'cockpit says only "Loading..." but sets its cookie');
+assert.equal(parseHttpResponse(Buffer.from('SSH-2.0-OpenSSH_9.9\r\n')), null, 'non-HTTP banners are ignored');
+assert.equal(looksLikeWebUi(parseHttpResponse(Buffer.from('HTTP/1.1 400 Bad Request\r\n\r\n<title>400 Bad Request</title>'))), false, 'APIs answering 400 at / are skipped');
+assert.equal(looksLikeWebUi(parseHttpResponse(Buffer.from('HTTP/1.1 401 Unauthorized\r\n\r\n'))), true, 'a protected UI still counts');
+const caddyText = `{
+	auto_https off
+}
+(common) {
+	encode gzip
+}
+# AdGuard
+adguard.example.net {
+	handle /dns-query* {
+		reverse_proxy https://192.168.1.120:4430
+	}
+	handle {
+		reverse_proxy http://192.168.1.120:3000
+	}
+}
+https://app.example.net {
+	reverse_proxy seerr:5055 {
+		header_up X-Real-IP {remote_host}
+	}
+}
+share.example.net {
+	respond "closed" 403
+}
+webmin.example.net {
+	reverse_proxy https://192.168.1.120:10000 {
+		transport http {
+			tls_insecure_skip_verify
+		}
+	}
+}
+`;
+const sites = parseCaddyfile(caddyText);
+assert.deepEqual(sites.map((site) => site.host), ['adguard.example.net', 'app.example.net', 'webmin.example.net'], 'global block, snippets and respond-only sites skipped');
+assert.deepEqual(sites[0].upstreams.map((u) => `${u.scheme}:${u.port}`), ['https:4430', 'http:3000']);
+assert.deepEqual(sites[1].upstreams[0], { scheme: 'http', host: 'seerr', port: 5055 });
+const caddyIndex = createCaddyIndex(sites, ['192.168.1.120']);
+assert.equal(caddyIndex.forHostPort(3000), 'https://adguard.example.net');
+assert.equal(caddyIndex.forHostPort(9999), null);
+assert.equal(caddyIndex.forContainer({ name: 'seerr', composeService: 'seerr', ports: [{ public: 5055, private: 5055 }] }), 'https://app.example.net');
+assert.deepEqual(caddyIndex.portsForUrl('https://adguard.example.net/'), [4430, 3000]);
+const taken = catalogPorts([{ id: 'adguard', url: 'https://adguard.example.net' }, { id: 'webmin', url: 'http://100.111.1.120:10000' }], caddyIndex);
+assert.deepEqual(taken.get(3000), ['adguard']);
+assert.deepEqual(taken.get(10000), ['webmin']);
+
+// Fake host: one web UI that redirects to its login page, one non-HTTP port, one closed port.
+const fakeUi = http.createServer((req, res) => {
+  if (req.url === '/') { res.writeHead(302, { Location: '/login.html' }); return res.end(); }
+  res.setHeader('content-type', 'text/html');
+  return res.end('<html><head><title>Login to Webmin</title></head></html>');
+});
+const fakeTcp = (await import('node:net')).createServer((socket) => { socket.on('error', () => {}); socket.end('SSH-2.0-fake\r\n'); });
+await new Promise((resolve) => fakeUi.listen(0, '127.0.0.1', resolve));
+await new Promise((resolve) => fakeTcp.listen(0, '127.0.0.1', resolve));
+try {
+  const uiPort = fakeUi.address().port;
+  const tcpPort = fakeTcp.address().port;
+  const open = await scanPorts('127.0.0.1', [uiPort, tcpPort, 1], { timeoutMs: 300 });
+  assert.deepEqual(open, [uiPort, tcpPort].sort((a, b) => a - b), 'connect scan finds listening ports only');
+  const probed = await probeHttp('127.0.0.1', uiPort, { timeoutMs: 1500 });
+  assert.equal(probed.scheme, 'http', 'TLS attempt fails cleanly, plain HTTP answers');
+  assert.equal(probed.title, 'Login to Webmin', 'same-server redirect followed for the title');
+  assert.equal(await probeHttp('127.0.0.1', tcpPort, { timeoutMs: 800 }), null, 'non-HTTP service is not a web UI');
+  const scanTmp = await mkdtemp(path.join(tmpdir(), 'xp-caddy-'));
+  const caddyPath = path.join(scanTmp, 'Caddyfile');
+  await writeFile(caddyPath, `webmin.example.net {\n\treverse_proxy https://127.0.0.1:${uiPort}\n}\n`);
+  const scanner = createHostScanner({ target: '127.0.0.1', linkHost: 'box.lan', ports: `${uiPort},${tcpPort},1`, caddyfile: caddyPath, enabled: true, connectTimeoutMs: 300, probeTimeoutMs: 1500 });
+  const fresh = await scanner.overview([], { fresh: true });
+  assert.equal(fresh.error, null);
+  assert.equal(fresh.services.length, 1, 'only the web UI is listed');
+  assert.equal(fresh.services[0].name, 'Webmin');
+  assert.equal(fresh.services[0].suggestion.url, 'https://webmin.example.net', 'Caddy subdomain preferred over host:port');
+  assert.equal(fresh.services[0].suggestion.category, 'System');
+  const linkedScan = await scanner.overview([{ id: 'webmin', url: 'https://webmin.example.net' }]);
+  assert.deepEqual(linkedScan.services[0].services, ['webmin'], 'already on the dashboard: linked, no suggestion');
+  assert.equal(linkedScan.services[0].suggestion, null);
+  const hidden = await scanner.overview([], { containerPorts: new Set([uiPort]) });
+  assert.equal(hidden.services.length, 0, 'container-published ports belong to the Docker rows');
+  const plain = createHostScanner({ target: '127.0.0.1', linkHost: 'box.lan', ports: String(uiPort), enabled: true, probeTimeoutMs: 1500 });
+  assert.equal((await plain.overview([])).services[0].suggestion.url, `http://box.lan:${uiPort}`, 'no Caddy: link host and port');
+  assert.equal(createHostScanner({ target: '', enabled: true }).enabled, false, 'no target: scanning off');
+  await rm(scanTmp, { recursive: true, force: true });
+} finally {
+  fakeUi.close();
+  fakeTcp.close();
 }
 
 console.log('unit-test ok');

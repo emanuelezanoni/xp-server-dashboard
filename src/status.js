@@ -30,15 +30,20 @@ export function createStatusMonitor(configStore, { intervalMs = 30000, timeoutMs
     }
   }
 
+  let again = false;
   async function refresh() {
-    if (running) return;
+    // A catalog edit during a run must not wait for the next interval: run once more afterwards.
+    if (running) { again = true; return; }
     running = true;
     try {
-      const { services } = configStore.get();
-      const entries = await Promise.all(services.map(async (service) => [service.id, await probe(service)]));
-      results.clear();
-      for (const [id, result] of entries) results.set(id, result);
-      lastRun = Date.now();
+      do {
+        again = false;
+        const { services } = configStore.get();
+        const entries = await Promise.all(services.map(async (service) => [service.id, await probe(service)]));
+        results.clear();
+        for (const [id, result] of entries) results.set(id, result);
+        lastRun = Date.now();
+      } while (again);
     } finally {
       running = false;
     }
