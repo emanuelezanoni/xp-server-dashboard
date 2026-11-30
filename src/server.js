@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import morgan from 'morgan';
 import { ConfigStore, normalizeService, resolveDefaultConfigPath, resolveExampleConfigPath } from './config-store.js';
-import { createAuth } from './auth.js';
+import { createAuth, trustProxySetting } from './auth.js';
 import { createConfigBackedProxy } from './proxy-router.js';
 import { createStatusMonitor } from './status.js';
 import { createDockerClient } from './docker.js';
@@ -49,7 +49,7 @@ const capabilities = () => ({
 });
 
 app.disable('x-powered-by');
-if (process.env.TRUST_PROXY === 'true') app.set('trust proxy', true);
+if (trustProxySetting()) app.set('trust proxy', trustProxySetting());
 app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'tiny'));
 app.use(express.json({ limit: '64kb' }));
 app.use((_req, res, next) => {

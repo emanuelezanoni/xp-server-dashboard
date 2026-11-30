@@ -1,4 +1,5 @@
 import { createProxyMiddleware } from 'http-proxy-middleware';
+import { trustProxySetting } from './auth.js';
 
 export function findProxiedService(services, requestPath) {
   let best = null;
@@ -22,7 +23,7 @@ export function createConfigBackedProxy(configStore) {
         target: service.url,
         changeOrigin: true,
         ws: false,
-        xfwd: process.env.TRUST_PROXY === 'true',
+        xfwd: Boolean(trustProxySetting()),
         logLevel: 'warn',
         pathRewrite: (proxyPath) => proxyPath.replace(new RegExp(`^${escapeRegExp(service.path.slice(0, -1))}`), '') || '/',
         onProxyReq(proxyReq) {

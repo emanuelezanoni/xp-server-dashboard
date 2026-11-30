@@ -174,7 +174,7 @@ The original Clippy sprite assets (`clippy.png`, `clippy-map.png`, `clippy-agent
 
 Compose mounts `./config` as writable `/app/config` so the Service Manager can persist YAML and backups. `SERVICES_FILE` names the catalog file inside that directory, defaulting to `services.local.yaml`; if it does not exist the app seeds it from the bundled example. The container runs as `DASHBOARD_UID:DASHBOARD_GID` (default 1000:1000), which must be able to write `./config`; if it cannot, the dashboard starts read-only and says so in the UI and logs. The image has a `HEALTHCHECK` on `/api/health`.
 
-TLS is not terminated here. Put Caddy/Tailscale Serve/nginx in front for HTTPS, and set `TRUST_PROXY=true` only when the proxy is the sole path in.
+TLS is not terminated here. Put Caddy/Tailscale Serve/nginx in front for HTTPS, and set `TRUST_PROXY` so login rate limiting sees real client addresses: `true` only when the proxy is the sole path in, otherwise a hop list such as `uniquelocal` (trusts private-range proxies like Caddy on a Docker network).
 
 If Docker CLI/daemon is unavailable, use the non-Docker start path above; the app itself does not need Docker.
 

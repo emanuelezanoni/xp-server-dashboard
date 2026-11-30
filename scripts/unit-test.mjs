@@ -7,7 +7,7 @@ import { ConfigStore, normalizeIcon, normalizeService } from '../src/config-stor
 import { parseDockerHost, summarizeContainer, resolveSharedNetworks, matchContainer, suggestService, imageBase, createDockerClient } from '../src/docker.js';
 import { createIconStore, resolveSlug, normalizeSvg } from '../src/icons.js';
 import { findProxiedService } from '../src/proxy-router.js';
-import { createAuth } from '../src/auth.js';
+import { createAuth, trustProxySetting } from '../src/auth.js';
 import { createStatusMonitor } from '../src/status.js';
 
 // Proxy matching: segment boundary + longest prefix wins.
@@ -32,6 +32,11 @@ for (let i = 0; i < 10; i += 1) assert.equal(auth.checkUpgrade(upgradeReq(bad)),
 assert.equal(auth.checkUpgrade(upgradeReq(good)), false, 'locked out client is rejected even with valid credentials');
 assert.equal(createAuth({}).checkUpgrade(upgradeReq(undefined)), true, 'no auth configured means open (writes stay locked)');
 assert.equal(createAuth({}).writesEnabled, false);
+
+assert.equal(trustProxySetting(''), false);
+assert.equal(trustProxySetting('false'), false);
+assert.equal(trustProxySetting('true'), true);
+assert.equal(trustProxySetting('uniquelocal'), 'uniquelocal');
 
 // Backups: only the newest BACKUP_KEEP survive, and the config stays writable.
 const tmp = await mkdtemp(path.join(tmpdir(), 'xp-dashboard-unit-'));

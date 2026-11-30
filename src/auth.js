@@ -1,6 +1,15 @@
 import crypto from 'node:crypto';
 
 const MAX_FAILURES = 10;
+
+// TRUST_PROXY: "true" trusts any proxy; a list such as "uniquelocal" or "172.16.0.0/12" trusts only those hops
+// (Express syntax). Behind Caddy this gives per-client rate limiting instead of one shared Caddy address.
+export function trustProxySetting(value = process.env.TRUST_PROXY) {
+  const raw = String(value ?? '').trim();
+  if (!raw || raw === 'false' || raw === '0') return false;
+  return raw === 'true' ? true : raw;
+}
+
 const FAILURE_WINDOW_MS = 5 * 60 * 1000;
 
 export function createAuth({ username = '', password = '', allowUnauthenticatedWrites = false } = {}) {
@@ -82,7 +91,7 @@ export function createAuth({ username = '', password = '', allowUnauthenticatedW
     if (origin) {
       let host = '';
       try { host = new URL(origin).host; } catch {}
-      const expected = (process.env.TRUST_PROXY === 'true' && req.get('x-forwarded-host')) || req.get('host');
+      const expected = (trustProxySetting() && req.get('x-forwarded-host')) || req.get('host');
       if (host !== expected) return res.status(403).json({ ok: false, error: 'Cross-origin request blocked' });
     }
     return next();
