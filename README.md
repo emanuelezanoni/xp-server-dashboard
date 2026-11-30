@@ -20,7 +20,18 @@ The goal is to stop memorizing `ip:port` pairs without touching real server conf
 - Backup rotation (`BACKUP_KEEP`, default 50).
 - WebSocket proxying with auth enforced on upgrades.
 
-## Quick start with Docker Compose
+## Deploy from the prebuilt image
+
+Every push to `main` runs the tests and publishes `ghcr.io/emanuelezanoni/xp-server-dashboard:latest` (plus a `sha-xxxxxxx` tag). On the server, copy [`deploy/docker-compose.yml`](deploy/docker-compose.yml) into an empty folder, set the password in it, then:
+
+```bash
+docker compose up -d                          # first start; seeds config/services.yaml from the example
+docker compose pull && docker compose up -d   # every update
+```
+
+No `.env`, no build, no checkout needed. To pin a version, replace `latest` with a `sha-...` tag.
+
+## Build locally with Docker Compose
 
 ```bash
 cp .env.example .env

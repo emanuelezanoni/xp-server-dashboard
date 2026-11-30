@@ -1,0 +1,24 @@
+# Deployment from the prebuilt image (no build on the server).
+# CI publishes ghcr.io/emanuelezanoni/xp-server-dashboard:latest on every push to main.
+# Update: docker compose pull && docker compose up -d
+services:
+  xp-dashboard:
+    image: ghcr.io/emanuelezanoni/xp-server-dashboard:latest
+    container_name: xp-dashboard
+    restart: unless-stopped
+    # Must be able to write ./config (live edits + backups).
+    user: "1000:1000"
+    ports:
+      - "8088:8080"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      TZ: Europe/Rome
+      AUTH_USERNAME: admin
+      AUTH_PASSWORD: "change-me-long-random-password"
+      SERVICES_CONFIG: /app/config/services.yaml
+      CONFIG_BACKUP_DIR: /app/config/backups
+    volumes:
+      - ./config:/app/config
+      # Optional: original Clippy sprite, kept out of the public image.
+      # - ./clippy.png:/app/src/public/assets/clippy.png:ro

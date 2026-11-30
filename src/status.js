@@ -1,3 +1,12 @@
+const TLS_ANSWERED = new Set([
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+  'CERT_HAS_EXPIRED',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+]);
+
 // Background reachability probes for configured services. Probes only ever target URLs from the catalog.
 export function createStatusMonitor(configStore, { intervalMs = 30000, timeoutMs = 3000, enabled = true } = {}) {
   const results = new Map();
@@ -12,8 +21,11 @@ export function createStatusMonitor(configStore, { intervalMs = 30000, timeoutMs
       response.body?.cancel().catch(() => {});
       // Any HTTP answer below 500 means something is listening (401/403 on a protected UI is still "up").
       return { state: response.status < 500 ? 'up' : 'down', ms: Date.now() - started, checkedAt: Date.now() };
-    } catch {
-      return { state: 'down', ms: Date.now() - started, checkedAt: Date.now() };
+    } catch (error) {
+      // A TLS certificate complaint means a server answered the handshake: self-signed admin UIs (Portainer, Syncthing) are up.
+      const code = error?.cause?.code || error?.code || '';
+      const state = TLS_ANSWERED.has(code) ? 'up' : 'down';
+      return { state, ms: Date.now() - started, checkedAt: Date.now() };
     }
   }
 

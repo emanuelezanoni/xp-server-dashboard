@@ -119,9 +119,8 @@ app.post('/api/admin/services/reorder', async (req, res) => {
 app.post('/api/reload', auth.requireAdmin, async (_req, res) => {
   try {
     await configStore.prepare();
-await configStore.load();
-const status = createStatusMonitor(configStore, { enabled: process.env.STATUS_CHECKS !== 'false' });
-const capabilities = () => ({ authEnabled: auth.enabled, writesEnabled: auth.writesEnabled && configStore.writable, configWritable: configStore.writable });
+    await configStore.load();
+    if (status.snapshot().enabled) status.refresh().catch(() => {});
     res.json({ ok: true, services: configStore.get().services.length, note: 'Dashboard config reloaded. Proxy routes are config-backed and update immediately.' });
   } catch (error) {
     res.status(500).json({ ok: false, error: error.message });

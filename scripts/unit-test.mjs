@@ -77,4 +77,16 @@ const { status } = monitor.snapshot();
 assert.deepEqual([status.ok.state, status.locked.state, status.broken.state, status.dead.state], ['up', 'up', 'down', 'down']);
 upstream.close();
 
+// A TLS certificate error means a server answered: self-signed admin UIs count as up; other errors stay down.
+const realFetch = globalThis.fetch;
+try {
+  const failWith = (code) => async () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code } }); };
+  globalThis.fetch = failWith('DEPTH_ZERO_SELF_SIGNED_CERT');
+  assert.equal((await monitor.probe({ url: 'https://self-signed.invalid' })).state, 'up');
+  globalThis.fetch = failWith('ECONNREFUSED');
+  assert.equal((await monitor.probe({ url: 'https://refused.invalid' })).state, 'down');
+} finally {
+  globalThis.fetch = realFetch;
+}
+
 console.log('unit-test ok');
