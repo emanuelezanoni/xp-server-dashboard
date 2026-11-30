@@ -78,19 +78,32 @@ function bytes(n) {
 
 /* ---------------------------------------------------------------- icons */
 
-// Icon resolution, tried in order until one loads:
-//   image URL/path → as is
-//   domain / site URL / "favicon" → that site's favicon
-//   logo slug (or emoji keyword → slug = service id) → dashboard-icons logo, then the service's own favicon
-//   finally the emoji.
+// Icon field → sources tried in order until one loads, then an emoji:
+//   ''  (automatic)               → logo named like the id, the service's favicon
+//   slug ("sonarr")               → that logo, the service's favicon
+//   "favicon" / domain / site URL → that site's favicon
+//   image URL or /path            → the image
+//   "emoji:<key>"                 → just the emoji
+// Bare glyph names ("media") are legacy and mean automatic.
 const IMAGE_EXT = /\.(png|svg|ico|jpe?g|gif|webp|avif)(\?.*)?$/i;
 const isDomain = (value) => /^[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?$/i.test(value) && /\.[a-z]{2,}(:\d+)?$/i.test(value);
+
+const emojiKey = (icon) => (icon.startsWith('emoji:') ? icon.slice(6) : icon);
+
+function iconMode(icon) {
+  if (!icon || EMOJI[icon]) return 'auto';
+  if (icon.startsWith('emoji:')) return 'emoji';
+  if (icon.startsWith('/') || (/^https?:/i.test(icon) && IMAGE_EXT.test(icon))) return 'image';
+  if (icon === 'favicon' || isDomain(icon) || /^https?:/i.test(icon)) return 'favicon';
+  return 'logo';
+}
 
 function iconSources(service) {
   const icon = service.icon || '';
   const id = encodeURIComponent(service.id);
   const site = service.id && service.id !== 'new' ? `/icons/site/${id}?v=${encodeURIComponent(service.iconRev || '')}` : null;
-  const emoji = EMOJI[icon] || EMOJI.window;
+  const emoji = EMOJI[emojiKey(icon)] || EMOJI.window;
+  if (icon.startsWith('emoji:')) return { chain: [], emoji };
   if (icon.startsWith('/') || (/^https?:/i.test(icon) && IMAGE_EXT.test(icon))) return { chain: [icon], emoji };
   if (icon === 'favicon' || isDomain(icon) || /^https?:/i.test(icon)) return { chain: [site].filter(Boolean), emoji };
   const slug = EMOJI[icon] || !icon ? service.id : icon;
@@ -343,7 +356,6 @@ async function loadConfig() {
   if (theme.clippy === false) prefs.clippy = false;
   el.clippy.hidden = !prefs.clippy;
   $('#categoryList').innerHTML = [...new Set(state.services.map((s) => s.category || 'Services'))].map((c) => `<option value="${attr(c)}"></option>`).join('');
-  $('#iconList').innerHTML = Object.keys(EMOJI).map((k) => `<option value="${attr(k)}">${EMOJI[k]} built-in</option>`).join('');
   if (!state.services.some((s) => (s.category || 'Services') === state.category)) state.category = 'All';
   renderAll();
   renderTaskButtons();
@@ -419,7 +431,7 @@ function balloon(title, text, level = 'info') {
 const TIPS = [
   'Press / to search. Enter opens the first match. Your mouse can rest.',
   'View → Details gives you a table with latencies. Very corporate. Very XP.',
-  'Icons come from dashboardicons.com: set the icon field to a slug like “sonarr”.',
+  'Service Manager → Icon: Automatic finds a logo or the website icon by itself. The line under it says which one it picked.',
   'The Docker window lists containers that are not on the dashboard yet. One click adopts them.',
   'Saving in the Service Manager makes a YAML backup first. Undo by archaeology.',
   'Problems first (View menu) floats offline services to the top.',
@@ -779,6 +791,7 @@ function selectService(id) {
   $('#deleteService').disabled = locked || !id;
   $('#moveUp').disabled = locked || !id;
   $('#moveDown').disabled = locked || !id;
+  loadIconPicker(el.form.elements.icon.value);
   renderAdminList();
   updatePreview();
   setFormStatus(state.writesEnabled ? (id ? '' : 'New shortcut: fill in name and URL.') : 'Read-only: configure sign-in to edit.');
@@ -793,10 +806,123 @@ function formService() {
   return data;
 }
 
+/* Icon picker: five explicit modes write the hidden `icon` field; the preview resolves the same chain as the
+   tiles, but from the unsaved form, and says in words which source won. */
+
+const iconInputs = { logo: $('#iconSlug'), favicon: $('#iconSite'), image: $('#iconImage') };
+let iconEmoji = 'window';
+let previewTimer = null;
+let previewToken = 0;
+
+$('#emojiGrid').innerHTML = Object.entries(EMOJI)
+  .map(([key, glyph]) => `<button type="button" class="emoji-btn" data-emoji="${attr(key)}" title="${attr(key)}" role="radio">${glyph}</button>`)
+  .join('');
+
+function setIconMode(mode) {
+  state.iconMode = mode;
+  $$('[data-icon-mode]').forEach((b) => { const on = b.dataset.iconMode === mode; b.classList.toggle('active', on); b.setAttribute('aria-checked', on); });
+  $$('[data-icon-panel]').forEach((p) => { p.hidden = p.dataset.iconPanel !== mode; });
+  $$('.emoji-btn').forEach((b) => { const on = b.dataset.emoji === iconEmoji; b.classList.toggle('active', on); b.setAttribute('aria-checked', on); });
+}
+
+function loadIconPicker(icon) {
+  const mode = iconMode(icon);
+  for (const input of Object.values(iconInputs)) input.value = '';
+  iconEmoji = mode === 'emoji' ? emojiKey(icon) : 'window';
+  if (mode === 'logo') iconInputs.logo.value = icon;
+  if (mode === 'image') iconInputs.image.value = icon;
+  if (mode === 'favicon' && icon !== 'favicon') iconInputs.favicon.value = icon;
+  el.form.elements.icon.value = mode === 'auto' ? '' : icon;
+  setIconMode(mode);
+}
+
+function syncIconField() {
+  const mode = state.iconMode || 'auto';
+  const text = (key) => iconInputs[key].value.trim();
+  el.form.elements.icon.value = {
+    auto: '',
+    logo: text('logo').toLowerCase(),
+    favicon: text('favicon') || 'favicon',
+    image: text('image'),
+    emoji: `emoji:${iconEmoji}`,
+  }[mode];
+  updatePreview();
+}
+
+$$('[data-icon-mode]').forEach((button) => button.addEventListener('click', () => {
+  const mode = button.dataset.iconMode;
+  if (mode === 'logo' && !iconInputs.logo.value) iconInputs.logo.value = el.form.elements.id.value;
+  setIconMode(mode);
+  syncIconField();
+  iconInputs[mode]?.focus();
+}));
+$('#emojiGrid').addEventListener('click', (event) => {
+  const button = event.target.closest('[data-emoji]');
+  if (!button) return;
+  iconEmoji = button.dataset.emoji;
+  setIconMode('emoji');
+  syncIconField();
+});
+for (const input of Object.values(iconInputs)) input.addEventListener('input', (event) => { event.stopPropagation(); syncIconField(); });
+
+const hostOf = (site) => { try { return new URL(/^https?:/i.test(site) ? site : `https://${site}`).host; } catch { return site; } };
+const probeImage = (src) => new Promise((resolve) => {
+  const img = new Image();
+  img.onload = () => resolve(img.naturalWidth > 0);
+  img.onerror = () => resolve(false);
+  img.src = src;
+});
+
+function previewChain(icon, id, url) {
+  const mode = iconMode(icon);
+  const favicon = (site) => site && { src: `/api/admin/favicon?site=${encodeURIComponent(site)}`, label: `the website icon of ${hostOf(site)}`, miss: `${hostOf(site)} has no website icon` };
+  const logo = (slug) => slug && { src: `/icons/${encodeURIComponent(slug)}`, label: `the “${slug}” app logo`, miss: `no app logo called “${slug}”` };
+  const chain = {
+    auto: [logo(id), favicon(url)],
+    logo: [logo(icon), favicon(url)],
+    favicon: [favicon(icon === 'favicon' ? url : icon)],
+    image: [{ src: icon, label: 'your image', miss: 'that image does not load' }],
+    emoji: [],
+  }[mode].filter(Boolean);
+  return { mode, chain, emoji: EMOJI[emojiKey(icon)] || EMOJI.window };
+}
+
+async function resolveIconPreview() {
+  const token = ++previewToken;
+  const icon = el.form.elements.icon.value;
+  const { mode, chain, emoji } = previewChain(icon, el.form.elements.id.value.trim(), el.form.elements.url.value.trim());
+  const show = (html, text, warn = false) => {
+    if (token !== previewToken) return;
+    $('#iconPreview').innerHTML = html.replace('svc-icon', 'svc-icon big');
+    $('#iconResultIcon').outerHTML = html.replace('svc-icon', 'svc-icon small').replace('<span class="', '<span id="iconResultIcon" class="');
+    $('#iconResult').textContent = text;
+    $('#iconResult').classList.toggle('warn', warn);
+  };
+  if (!state.writesEnabled && mode !== 'emoji') {
+    show(iconHtml({ id: state.selectedId || 'new', icon }, 'svc-icon'), 'Read-only: the preview is the saved icon.');
+    return;
+  }
+  const misses = [];
+  for (const step of chain) {
+    if (await probeImage(step.src)) {
+      const why = misses.length ? ` (${misses.join(', ')})` : '';
+      show(`<span class="svc-icon"><img src="${attr(step.src)}" alt="" /></span>`, `Showing ${step.label}${why}.`);
+      return;
+    }
+    if (token !== previewToken) return;
+    misses.push(step.miss);
+  }
+  const glyph = `<span class="svc-icon emoji">${emoji}</span>`;
+  if (mode === 'emoji') show(glyph, 'Showing the emoji you picked.');
+  else if (mode === 'logo' && !icon) show(glyph, 'Type a logo name.', true);
+  else if (mode === 'image' && !icon) show(glyph, 'Paste an image URL.', true);
+  else show(glyph, `Nothing found${misses.length ? ` (${misses.join(', ')})` : ''}: showing ${emoji}. Try another mode.`, true);
+}
+
 function updatePreview() {
-  const data = { id: el.form.elements.id.value || 'new', icon: el.form.elements.icon.value.trim(), name: el.form.elements.name.value };
-  $('#iconPreview').innerHTML = iconHtml(data, 'svc-icon big');
-  $('#previewName').textContent = data.name || 'New shortcut';
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(resolveIconPreview, 300);
+  $('#previewName').textContent = el.form.elements.name.value || 'New shortcut';
   const url = el.form.elements.url.value;
   $('#previewMeta').textContent = [el.form.elements.category.value, url].filter(Boolean).join(' · ') || 'Fill in the fields below';
   const accent = el.form.elements.accent.value;

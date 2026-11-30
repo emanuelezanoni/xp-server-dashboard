@@ -9,7 +9,7 @@ import { createConfigBackedProxy } from './proxy-router.js';
 import { createStatusMonitor } from './status.js';
 import { createDockerClient } from './docker.js';
 import { createIconStore, normalizeSvg } from './icons.js';
-import { createFaviconStore, faviconSite } from './favicons.js';
+import { createFaviconStore, faviconSite, isDomain } from './favicons.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -118,6 +118,17 @@ app.get('/api/admin/docker', async (req, res) => {
   if (!docker.enabled) return res.json({ enabled: false, containers: [], byService: {} });
   if (req.query.fresh === '1') await docker.state({ fresh: true });
   return res.json(await docker.overview(configStore.get().services));
+});
+
+// Preview of a favicon before the service is saved. Admin-only: admins can already point services anywhere.
+app.get('/api/admin/favicon', async (req, res) => {
+  const raw = String(req.query.site || '').trim();
+  const site = isDomain(raw) ? `https://${raw.toLowerCase()}` : /^https?:\/\/[^\s]+$/i.test(raw) && raw.length <= 600 ? raw : null;
+  if (!site) return res.status(400).type('text/plain').send('Give a domain or an http(s) URL');
+  const icon = await favicons.get(site).catch(() => null);
+  if (!icon) return res.status(404).set('Cache-Control', 'private, max-age=300').type('text/plain').send('No favicon');
+  res.set({ ...iconHeaders(icon.type), 'Cache-Control': 'private, max-age=3600' });
+  return res.send(icon.body);
 });
 
 app.get('/api/admin/config', (_req, res) => {

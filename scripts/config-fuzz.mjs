@@ -23,7 +23,11 @@ const validService = {
 const normalized = normalizeService(validService);
 assert.equal(normalized.url, 'http://example.internal:3000', 'normalization should strip trailing slash');
 assert.equal(normalized.path, '/proxy/grafana/', 'normalization should add proxy path slash');
-assert.equal(normalized.icon, 'chart', 'valid icon should survive');
+assert.equal(normalized.icon, '', 'legacy bare glyph names mean automatic');
+assert.equal(normalizeService({ ...validService, icon: 'emoji:chart' }).icon, 'emoji:chart', 'forced emoji survives');
+assert.equal(normalizeService({ ...validService, icon: 'emoji:nope' }).icon, '', 'unknown emoji falls back to automatic');
+assert.equal(normalizeService({ ...validService, icon: '' }).icon, '', 'empty icon stays automatic');
+assert.equal(normalizeService({ ...validService, icon: 'sonarr' }).icon, 'sonarr', 'logo slug survives');
 assert.equal(normalized.accent, '#123abc', 'valid accent should survive');
 assert.ok(!('url' in publicService(normalized)), 'public service shape must not expose upstream URL');
 

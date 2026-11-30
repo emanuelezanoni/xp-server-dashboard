@@ -5,7 +5,9 @@ import yaml from 'js-yaml';
 import { isDomain, iconRevision } from './favicons.js';
 
 const RESERVED_PATH_PREFIXES = ['/api', '/assets', '/icons', '/go'];
-// Built-in emoji glyphs. Any other value is a dashboard-icons slug ("jellyfin") or an image URL/path.
+// Icon field: '' = automatic (logo named like the id, then the site's favicon, then a default emoji),
+// a dashboard-icons slug ("jellyfin"), "favicon" / a domain / a site URL (favicon of that site),
+// an image URL or /path, or "emoji:<key>" to force one of these built-in glyphs.
 export const ICONS = new Set(['crab', 'folder', 'chart', 'document', 'window', 'home', 'media', 'terminal', 'lock', 'clip', 'globe', 'music', 'photo', 'download', 'shield', 'bell', 'tasks', 'mail', 'cloud', 'game']);
 
 export function resolveDefaultConfigPath(baseDir) {
@@ -171,8 +173,10 @@ function normalizeTheme(theme) {
 
 export function normalizeIcon(value) {
   const icon = String(value ?? '').trim();
-  if (!icon) return 'window';
-  if (ICONS.has(icon)) return icon;
+  if (!icon) return '';
+  // Bare glyph names ("media", "window") were only ever a last-resort fallback: they mean "automatic".
+  if (ICONS.has(icon)) return '';
+  if (icon.startsWith('emoji:')) return ICONS.has(icon.slice(6)) ? icon : '';
   if (/^[a-z0-9][a-z0-9-]{0,63}$/.test(icon)) return icon;
   if (icon === 'favicon') return icon;
   if (isDomain(icon)) return icon.toLowerCase(); // favicon of that site
@@ -183,7 +187,7 @@ export function normalizeIcon(value) {
       if (['http:', 'https:'].includes(url.protocol)) return url.toString();
     } catch {}
   }
-  return 'window';
+  return '';
 }
 
 function normalizeContainer(value, id) {

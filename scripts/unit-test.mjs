@@ -97,15 +97,17 @@ try {
   globalThis.fetch = realFetch;
 }
 
-// Icons: built-ins, slugs and safe URLs pass; anything that could break out of an attribute does not.
-assert.equal(normalizeIcon('media'), 'media');
+// Icons: forced emoji, slugs and safe URLs pass; legacy glyph names and anything unsafe become automatic ('').
+assert.equal(normalizeIcon('media'), '');
+assert.equal(normalizeIcon('emoji:media'), 'emoji:media');
+assert.equal(normalizeIcon('emoji:<b>'), '');
 assert.equal(normalizeIcon('adguard-home'), 'adguard-home');
 assert.equal(normalizeIcon('https://example.com/a.png'), 'https://example.com/a.png');
 assert.equal(normalizeIcon('/assets/clippy.png'), '/assets/clippy.png');
-assert.equal(normalizeIcon('javascript:alert(1)'), 'window');
-assert.equal(normalizeIcon('/a/../b.png'), 'window');
-assert.equal(normalizeIcon('x" onerror="y'), 'window');
-assert.equal(normalizeIcon(''), 'window');
+assert.equal(normalizeIcon('javascript:alert(1)'), '');
+assert.equal(normalizeIcon('/a/../b.png'), '');
+assert.equal(normalizeIcon('x" onerror="y'), '');
+assert.equal(normalizeIcon(''), '');
 assert.equal(normalizeService({ id: 'a', name: 'A', url: 'http://x', container: 'immich_server' }).container, 'immich_server');
 assert.throws(() => normalizeService({ id: 'a', name: 'A', url: 'http://x', container: '../etc' }), /container/);
 assert.equal(resolveSlug('adguard'), 'adguard-home');

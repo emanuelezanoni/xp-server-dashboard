@@ -147,11 +147,37 @@
             </div>
             <label>Description <input name="description" maxlength="180" placeholder="Movies and shows" /></label>
             <label>URL <input name="url" required type="url" placeholder="http://192.168.1.120:8096" /></label>
-            <div class="form-row">
-              <label>Category <input name="category" maxlength="60" placeholder="Media" list="categoryList" /></label>
-              <label>Icon <input name="icon" maxlength="300" placeholder="jellyfin" list="iconList" /></label>
+            <label>Category <input name="category" maxlength="60" placeholder="Media" list="categoryList" /></label>
+          </fieldset>
+          <fieldset class="icon-picker">
+            <legend>Icon</legend>
+            <input type="hidden" name="icon" />
+            <div class="seg icon-modes" role="radiogroup" aria-label="Where the icon comes from">
+              <button type="button" class="seg-btn" data-icon-mode="auto" role="radio">✨ Automatic</button>
+              <button type="button" class="seg-btn" data-icon-mode="logo" role="radio">🏷️ App logo</button>
+              <button type="button" class="seg-btn" data-icon-mode="favicon" role="radio">🌐 Website icon</button>
+              <button type="button" class="seg-btn" data-icon-mode="image" role="radio">🖼️ Image</button>
+              <button type="button" class="seg-btn" data-icon-mode="emoji" role="radio">😀 Emoji</button>
             </div>
-            <small class="hint">Icon: a slug from <a href="https://dashboardicons.com" target="_blank" rel="noreferrer">dashboardicons.com</a> (<code>sonarr</code>), a domain whose favicon to use (<code>latex.example.org</code>), <code>favicon</code> for this service's own, an image URL, or a built-in emoji name. Empty = logo by ID, then the service's favicon.</small>
+            <div class="icon-panel" data-icon-panel="auto">
+              <small class="hint">Nothing to fill in. Tries, in order: the app logo with the same name as the ID, the icon the website shows in its browser tab, then 🪟.</small>
+            </div>
+            <div class="icon-panel" data-icon-panel="logo" hidden>
+              <label>Logo name <input id="iconSlug" maxlength="64" placeholder="sonarr" autocomplete="off" spellcheck="false" /></label>
+              <small class="hint">Logos of most self-hosted apps. Search on <a href="https://dashboardicons.com" target="_blank" rel="noreferrer">dashboardicons.com</a> and copy the name under the logo.</small>
+            </div>
+            <div class="icon-panel" data-icon-panel="favicon" hidden>
+              <label>Website <input id="iconSite" maxlength="300" placeholder="empty = this service's URL" autocomplete="off" spellcheck="false" /></label>
+              <small class="hint">The small icon a site shows in its browser tab. Leave empty for this service, or type another site (<code>example.org</code>).</small>
+            </div>
+            <div class="icon-panel" data-icon-panel="image" hidden>
+              <label>Image URL <input id="iconImage" maxlength="300" placeholder="https://example.org/logo.png" autocomplete="off" spellcheck="false" /></label>
+              <small class="hint">Any PNG, SVG, ICO, JPG or WebP reachable from your browser.</small>
+            </div>
+            <div class="icon-panel" data-icon-panel="emoji" hidden>
+              <div id="emojiGrid" class="emoji-grid" role="radiogroup" aria-label="Emoji"></div>
+            </div>
+            <div class="icon-result"><span id="iconResultIcon" class="svc-icon small"></span><span id="iconResult" role="status">…</span></div>
           </fieldset>
           <fieldset>
             <legend>Advanced</legend>
@@ -175,7 +201,6 @@
         </form>
       </div>
       <datalist id="categoryList"></datalist>
-      <datalist id="iconList"></datalist>
       <datalist id="containerList"></datalist>
     </section>
 

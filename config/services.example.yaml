@@ -17,7 +17,7 @@ services:
     name: Control Panel
     description: Example launcher to an internal admin surface
     url: http://host.docker.internal:3000
-    icon: crab
+    icon: emoji:crab
     category: Control
     proxy: false
     path: /proxy/control-panel/
@@ -26,7 +26,7 @@ services:
     name: File Sync
     description: Example private file-sync dashboard
     url: http://host.docker.internal:8384
-    icon: folder
+    icon: emoji:folder
     category: Storage
     proxy: false
 
@@ -34,7 +34,7 @@ services:
     name: Metrics
     description: Example reverse-proxied observability app
     url: http://host.docker.internal:3001
-    icon: chart
+    icon: emoji:chart
     category: Observability
     proxy: true
     path: /proxy/metrics/
@@ -43,6 +43,6 @@ services:
     name: Server Docs
     description: Example plain link to an internal docs site
     url: http://example.internal:8080
-    icon: document
+    icon: emoji:document
     category: Docs
     proxy: false

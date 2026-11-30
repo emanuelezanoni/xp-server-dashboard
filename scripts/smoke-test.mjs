@@ -168,6 +168,10 @@ try {
   await expect(siteIcon.ok && siteSvg.includes('viewBox') && !siteSvg.includes('width="64"'), 'service favicon should be discovered, normalized and served');
   await expect((await fetch(`${base}/icons/site/nope`, { headers: { authorization: authHeader } })).status === 404, 'favicon only for catalog services');
   await expect(typeof (await api('/api/config')).services[0].iconRev === 'string', 'public services carry iconRev');
+  const preview = await fetch(`${base}/api/admin/favicon?site=${encodeURIComponent(`http://127.0.0.1:${upstreamPort}`)}`, { headers: { authorization: authHeader } });
+  await expect(preview.ok && (preview.headers.get('content-type') || '').includes('svg'), 'admin favicon preview for an unsaved site');
+  await expect((await fetch(`${base}/api/admin/favicon?site=javascript:alert(1)`, { headers: { authorization: authHeader } })).status === 400, 'favicon preview rejects non-http sites');
+  await expect((await fetch(`${base}/api/admin/favicon?site=example.org`)).status === 401, 'favicon preview is admin-only');
 
 
   const proxied = await fetch(`${base}/proxy/new-app/ping`, { headers: { authorization: authHeader } }).then((r) => r.json());

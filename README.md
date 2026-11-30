@@ -19,7 +19,7 @@ The goal is to stop memorizing `ip:port` pairs without touching real server conf
 - Green/red status dots from background probes of each configured service (`statusPath` optional, `STATUS_CHECKS=false` disables).
 - Backup rotation (`BACKUP_KEEP`, default 50).
 - WebSocket proxying with auth enforced on upgrades.
-- Real service logos: `icon: sonarr` (any slug from [dashboardicons.com](https://dashboardicons.com) / selfh.st icons), fetched server-side once and cached in `config/icons/`. No logo? The service's own favicon (`<link rel="icon">`, web manifest, `/favicon.ico`) is used instead, or another site's with `icon: latex.example.org`. Built-in emoji names still work and are the last fallback.
+- Icons without guesswork: the Service Manager has an Icon picker (Automatic / App logo / Website icon / Image / Emoji) and says in words which source it is showing. Automatic = the [dashboardicons.com](https://dashboardicons.com) logo named like the service ID, else the site's own favicon (`<link rel="icon">`, web manifest, `/favicon.ico`), else 🪟. Logos and favicons are fetched server-side once and cached in `config/icons/`.
 - Docker discovery (read-only): container state on every card, a Docker window with all containers, ports and host info, and one-click "Add" for containers that are not on the dashboard yet.
 - XP shell: working Start menu, taskbar with window buttons, tray health icon, balloon notifications when a service goes down or comes back, draggable windows.
 - Explorer views (Tiles / Icons / Details), grouping, "problems first", search with `/` or `Ctrl+K` (Enter opens the first match), wallpapers, favicon (Clippy on Bliss, with a pixel-tuned variant that the SVG switches to at 16px) + installable web app manifest.
@@ -128,7 +128,7 @@ services:
     name: Metrics
     description: Metrics dashboard
     url: http://host.docker.internal:3001
-    icon: grafana            # dashboard-icons slug, a domain whose favicon to use, "favicon", image URL, or built-in emoji name
+    icon: grafana            # omit = automatic; or a logo slug, "favicon", a domain, an image URL, "emoji:chart"
     category: Observability
     container: grafana       # optional: Docker container name, auto-detected when omitted
     proxy: true
@@ -142,7 +142,7 @@ Fields:
 - `name`: display name.
 - `description`: card subtitle.
 - `url`: upstream `http`/`https` target. Only configured targets are reachable; this is not an open proxy.
-- `icon`: one of `crab`, `folder`, `chart`, `document`, `window`, `home`, `media`, `terminal`, `lock`.
+- `icon`: empty/omitted = automatic (logo named like the id, then the service's favicon, then 🪟); a [dashboardicons.com](https://dashboardicons.com) slug (`sonarr`); `favicon`, a domain (`latex.example.org`) or a site URL for that site's favicon; an image URL or `/path`; or `emoji:<name>` with `<name>` one of `crab`, `folder`, `chart`, `document`, `window`, `home`, `media`, `terminal`, `lock`, `clip`, `globe`, `music`, `photo`, `download`, `shield`, `bell`, `tasks`, `mail`, `cloud`, `game`. Bare emoji names from older configs mean automatic.
 - `category`: dashboard grouping.
 - `proxy`: if `true`, the dashboard proxies the service under `path`; if `false`, `/go/:id` redirects to the target.
 - `path`: local proxy mount path. Use a unique trailing-slash path outside reserved prefixes `/api` and `/assets`. Matching is on path-segment boundaries and the longest path wins, so `/proxy/a/b/` can coexist with `/proxy/a/`. `/proxy/a` redirects to `/proxy/a/`.
