@@ -1,28 +1,51 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Two drawings: the detailed Clippy, and a pixel-tuned one that takes over at tab/titlebar size. -->
+  <style>.s{display:none} @media (max-width: 24px) { .b{display:none} .s{display:inline} }</style>
+  <g class="b">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#5fa4ff"/>
-      <stop offset=".5" stop-color="#245edb"/>
-      <stop offset="1" stop-color="#0a3cb0"/>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1c64dc"/>
+      <stop offset=".6" stop-color="#5ea8ff"/>
+      <stop offset="1" stop-color="#a9d3ff"/>
     </linearGradient>
-    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#fff" stop-opacity=".55"/>
-      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    <linearGradient id="hill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7fd13a"/>
+      <stop offset="1" stop-color="#2a7d14"/>
     </linearGradient>
-    <linearGradient id="wire" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#ffffff"/>
-      <stop offset=".5" stop-color="#d4dde8"/>
-      <stop offset="1" stop-color="#9aa8b8"/>
+    <linearGradient id="wire" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#9aa6b2"/>
+      <stop offset=".4" stop-color="#ffffff"/>
+      <stop offset=".7" stop-color="#dfe6ee"/>
+      <stop offset="1" stop-color="#8d99a6"/>
     </linearGradient>
+    <clipPath id="tile"><rect x="1" y="1" width="62" height="62" rx="14"/></clipPath>
   </defs>
-  <rect x="2" y="2" width="60" height="60" rx="13" fill="url(#bg)" stroke="#06288a" stroke-width="2"/>
-  <path d="M4 16 Q4 4 16 4 H48 Q60 4 60 16 V26 Q32 34 4 26 Z" fill="url(#gloss)"/>
-  <!-- paperclip -->
-  <path d="M38 22 V44 a7 7 0 0 1 -14 0 V18 a5 5 0 0 1 10 0 V42 a1.6 1.6 0 0 1 -3.2 0 V22"
-        fill="none" stroke="#0a2a7a" stroke-opacity=".45" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" transform="translate(1.2 1.6)"/>
-  <path d="M38 22 V44 a7 7 0 0 1 -14 0 V18 a5 5 0 0 1 10 0 V42 a1.6 1.6 0 0 1 -3.2 0 V22"
-        fill="none" stroke="url(#wire)" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
-  <!-- status light -->
-  <circle cx="50" cy="50" r="7.5" fill="#2fb344" stroke="#fff" stroke-width="2.5"/>
-  <circle cx="48" cy="48" r="2.4" fill="#b8ffbf" opacity=".9"/>
+  <g clip-path="url(#tile)">
+    <rect width="64" height="64" fill="url(#sky)"/>
+    <ellipse cx="12" cy="12" rx="9" ry="3" fill="#fff" opacity=".8"/>
+    <path d="M-4 48 C 14 37 38 35 68 44 V68 H-4 Z" fill="url(#hill)"/>
+  </g>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="13.5" fill="none" stroke="#0a3797" stroke-width="3"/>
+  <g stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path d="M22 57 V21 a10 10 0 0 1 20 0 V48 a6 6 0 0 1 -12 0 V27" stroke="#0a2a6a" stroke-opacity=".35" stroke-width="9" transform="translate(1.3 1.5)"/>
+    <path d="M22 57 V21 a10 10 0 0 1 20 0 V48 a6 6 0 0 1 -12 0 V27" stroke="#4f5b68" stroke-width="8.2"/>
+    <path d="M22 57 V21 a10 10 0 0 1 20 0 V48 a6 6 0 0 1 -12 0 V27" stroke="url(#wire)" stroke-width="5.8"/>
+  </g>
+  <g>
+    <ellipse cx="23.5" cy="26" rx="7" ry="7.6" fill="#fff" stroke="#151515" stroke-width="1.8"/>
+    <ellipse cx="40.5" cy="26" rx="7" ry="7.6" fill="#fff" stroke="#151515" stroke-width="1.8"/>
+    <circle cx="25.6" cy="27.8" r="3.4" fill="#111"/>
+    <circle cx="42.6" cy="27.8" r="3.4" fill="#111"/>
+    <circle cx="26.7" cy="26.5" r="1.1" fill="#fff"/>
+    <circle cx="43.7" cy="26.5" r="1.1" fill="#fff"/>
+    <path d="M16.5 15.5 Q23 11.5 29.5 15" stroke="#151515" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+    <path d="M34.5 14.6 Q41 10.8 47.5 14.8" stroke="#151515" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+  </g>
+</g>
+  <g class="s" transform="scale(4)">
+  <rect x="0.5" y="0.5" width="15" height="15" rx="3" fill="#3f8cf4" stroke="#0a3797"/>
+  <path d="M1 11.6 C 4.5 9.6 10 9.4 15 10.8 V12.5 Q15 15 12.5 15 H3.5 Q1 15 1 12.5 Z" fill="#4caf22"/>
+  <path d="M5 15.5 V5.6 a3 3 0 0 1 6 0 V12 a1.6 1.6 0 0 1 -3.2 0 V8" fill="none" stroke="#1d2530" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 15.5 V5.6 a3 3 0 0 1 6 0 V12 a1.6 1.6 0 0 1 -3.2 0 V8" fill="none" stroke="#c9d3de" stroke-width="1.2" stroke-linecap="round"/>
+  <circle cx="5" cy="5.6" r="2" fill="#fff" stroke="#000" stroke-width=".6"/><circle cx="11" cy="5.6" r="2" fill="#fff" stroke="#000" stroke-width=".6"/><circle cx="5.6" cy="6" r=".95" fill="#000"/><circle cx="11.6" cy="6" r=".95" fill="#000"/><path d="M2.8 3 L6.6 2.6 M9.4 2.6 L13.2 3" stroke="#000" stroke-width=".9" stroke-linecap="round"/>
+</g>
 </svg>

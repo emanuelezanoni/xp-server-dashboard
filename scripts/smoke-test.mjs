@@ -14,6 +14,7 @@ const port = String(19080 + Math.floor(Math.random() * 1000));
 const upstreamPort = String(21080 + Math.floor(Math.random() * 1000));
 
 const upstream = http.createServer((req, res) => {
+  if (req.url === '/favicon.svg') { res.writeHead(200, { 'content-type': 'image/svg+xml' }); return res.end('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 1 1"></svg>'); }
   res.writeHead(200, { 'content-type': 'application/json' });
   res.end(JSON.stringify({ ok: true, url: req.url, dashboard: req.headers['x-xp-dashboard'] }));
 });
@@ -162,6 +163,12 @@ try {
   });
   admin = await api('/api/admin/config');
   await expect(admin.services.find((service) => service.id === 'new-app')?.proxy === true, 'edit service failed');
+  const siteIcon = await fetch(`${base}/icons/site/new-app`, { headers: { authorization: authHeader } });
+  const siteSvg = await siteIcon.text();
+  await expect(siteIcon.ok && siteSvg.includes('viewBox') && !siteSvg.includes('width="64"'), 'service favicon should be discovered, normalized and served');
+  await expect((await fetch(`${base}/icons/site/nope`, { headers: { authorization: authHeader } })).status === 404, 'favicon only for catalog services');
+  await expect(typeof (await api('/api/config')).services[0].iconRev === 'string', 'public services carry iconRev');
+
 
   const proxied = await fetch(`${base}/proxy/new-app/ping`, { headers: { authorization: authHeader } }).then((r) => r.json());
   await expect(proxied.ok === true && proxied.url === '/ping' && proxied.dashboard === 'xp-server-dashboard', 'dynamic proxy route failed');

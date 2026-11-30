@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
 import yaml from 'js-yaml';
+import { isDomain, iconRevision } from './favicons.js';
 
 const RESERVED_PATH_PREFIXES = ['/api', '/assets', '/icons', '/go'];
 // Built-in emoji glyphs. Any other value is a dashboard-icons slug ("jellyfin") or an image URL/path.
@@ -68,7 +69,7 @@ export class ConfigStore {
       title: cfg.title,
       subtitle: cfg.subtitle,
       theme: cfg.theme,
-      services: cfg.services.map((service) => includeAdmin ? service : publicService(service)),
+      services: cfg.services.map((service) => includeAdmin ? { ...service, iconRev: iconRevision(service) } : publicService(service)),
     };
   }
 
@@ -102,8 +103,9 @@ export class ConfigStore {
   }
 }
 
+// iconRev changes when the favicon source changes, so browsers drop a cached /icons/site/<id>.
 export function publicService({ url, ...service }) {
-  return service;
+  return { ...service, iconRev: iconRevision({ ...service, url }) };
 }
 
 export function normalizeConfig(parsed) {
@@ -172,6 +174,8 @@ export function normalizeIcon(value) {
   if (!icon) return 'window';
   if (ICONS.has(icon)) return icon;
   if (/^[a-z0-9][a-z0-9-]{0,63}$/.test(icon)) return icon;
+  if (icon === 'favicon') return icon;
+  if (isDomain(icon)) return icon.toLowerCase(); // favicon of that site
   if (icon.length <= 300 && !icon.includes('..') && !/[\s"'<>`\\]/.test(icon)) {
     if (/^\/[a-zA-Z0-9/_.-]+$/.test(icon)) return icon;
     try {

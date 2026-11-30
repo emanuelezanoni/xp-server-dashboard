@@ -19,10 +19,10 @@ The goal is to stop memorizing `ip:port` pairs without touching real server conf
 - Green/red status dots from background probes of each configured service (`statusPath` optional, `STATUS_CHECKS=false` disables).
 - Backup rotation (`BACKUP_KEEP`, default 50).
 - WebSocket proxying with auth enforced on upgrades.
-- Real service logos: `icon: sonarr` (any slug from [dashboardicons.com](https://dashboardicons.com) / selfh.st icons), fetched server-side once and cached in `config/icons/`. Built-in emoji names still work and fall back gracefully.
+- Real service logos: `icon: sonarr` (any slug from [dashboardicons.com](https://dashboardicons.com) / selfh.st icons), fetched server-side once and cached in `config/icons/`. No logo? The service's own favicon (`<link rel="icon">`, web manifest, `/favicon.ico`) is used instead, or another site's with `icon: latex.example.org`. Built-in emoji names still work and are the last fallback.
 - Docker discovery (read-only): container state on every card, a Docker window with all containers, ports and host info, and one-click "Add" for containers that are not on the dashboard yet.
 - XP shell: working Start menu, taskbar with window buttons, tray health icon, balloon notifications when a service goes down or comes back, draggable windows.
-- Explorer views (Tiles / Icons / Details), grouping, "problems first", search with `/` or `Ctrl+K` (Enter opens the first match), wallpapers, favicon + installable web app manifest.
+- Explorer views (Tiles / Icons / Details), grouping, "problems first", search with `/` or `Ctrl+K` (Enter opens the first match), wallpapers, favicon (Clippy on Bliss, with a pixel-tuned variant that the SVG switches to at 16px) + installable web app manifest.
 
 ## Docker discovery
 
@@ -128,7 +128,7 @@ services:
     name: Metrics
     description: Metrics dashboard
     url: http://host.docker.internal:3001
-    icon: grafana            # dashboard-icons slug, image URL, or built-in emoji name (chart, media, folder, ...)
+    icon: grafana            # dashboard-icons slug, a domain whose favicon to use, "favicon", image URL, or built-in emoji name
     category: Observability
     container: grafana       # optional: Docker container name, auto-detected when omitted
     proxy: true

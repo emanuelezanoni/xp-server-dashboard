@@ -8,7 +8,8 @@ import { createAuth, trustProxySetting } from './auth.js';
 import { createConfigBackedProxy } from './proxy-router.js';
 import { createStatusMonitor } from './status.js';
 import { createDockerClient } from './docker.js';
-import { createIconStore } from './icons.js';
+import { createIconStore, normalizeSvg } from './icons.js';
+import { createFaviconStore, faviconSite } from './favicons.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -34,6 +35,10 @@ const docker = createDockerClient();
 const icons = createIconStore({
   cacheDir: process.env.ICON_CACHE_DIR || path.join(path.dirname(configStore.configPath), 'icons'),
   remote: process.env.ICON_REMOTE !== 'false',
+});
+const favicons = createFaviconStore({
+  cacheDir: process.env.ICON_CACHE_DIR || path.join(path.dirname(configStore.configPath), 'icons'),
+  normalizeSvg,
 });
 const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
 const build = String(process.env.BUILD_SHA || '').slice(0, 12) || 'dev';
@@ -81,16 +86,28 @@ app.post('/api/status/refresh', async (_req, res) => {
   res.json({ ok: true });
 });
 
+const iconHeaders = (type) => ({
+  'Content-Type': type,
+  'Cache-Control': 'public, max-age=604800',
+  // Third-party SVGs are images, never documents: no scripts even if opened directly.
+  'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+});
+
+// Favicon of a catalog service (its URL, or the site named in `icon:`). Never fetches arbitrary URLs.
+app.get('/icons/site/:id', async (req, res) => {
+  const service = configStore.get().services.find((item) => item.id === req.params.id);
+  if (!service) return res.status(404).type('text/plain').send('Unknown service');
+  const icon = await favicons.get(faviconSite(service)).catch(() => null);
+  if (!icon) return res.status(404).set('Cache-Control', 'public, max-age=600').type('text/plain').send('No favicon');
+  res.set(iconHeaders(icon.type));
+  return res.send(icon.body);
+});
+
 app.get('/icons/:slug', async (req, res) => {
   const icon = await icons.get(req.params.slug.replace(/\.(svg|png)$/, ''));
   if (icon?.error) return res.status(400).type('text/plain').send('Invalid icon slug');
   if (!icon) return res.status(404).set('Cache-Control', 'public, max-age=600').type('text/plain').send('No icon');
-  res.set({
-    'Content-Type': icon.type,
-    'Cache-Control': 'public, max-age=604800',
-    // Third-party SVGs are images, never documents: no scripts even if opened directly.
-    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
-  });
+  res.set(iconHeaders(icon.type));
   return res.send(icon.body);
 });
 

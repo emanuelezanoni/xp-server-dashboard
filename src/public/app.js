@@ -78,25 +78,43 @@ function bytes(n) {
 
 /* ---------------------------------------------------------------- icons */
 
-// Icon resolution: URL/path → as is; emoji keyword → try a logo named after the service id first; anything else → logo slug.
+// Icon resolution, tried in order until one loads:
+//   image URL/path → as is
+//   domain / site URL / "favicon" → that site's favicon
+//   logo slug (or emoji keyword → slug = service id) → dashboard-icons logo, then the service's own favicon
+//   finally the emoji.
+const IMAGE_EXT = /\.(png|svg|ico|jpe?g|gif|webp|avif)(\?.*)?$/i;
+const isDomain = (value) => /^[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?$/i.test(value) && /\.[a-z]{2,}(:\d+)?$/i.test(value);
+
 function iconSources(service) {
   const icon = service.icon || '';
-  if (/^(https?:)?\//.test(icon)) return { src: icon, emoji: EMOJI.window };
-  if (EMOJI[icon]) return { src: `/icons/${encodeURIComponent(service.id)}`, emoji: EMOJI[icon] };
-  return { src: `/icons/${encodeURIComponent(icon || service.id)}`, emoji: EMOJI.window };
+  const id = encodeURIComponent(service.id);
+  const site = service.id && service.id !== 'new' ? `/icons/site/${id}?v=${encodeURIComponent(service.iconRev || '')}` : null;
+  const emoji = EMOJI[icon] || EMOJI.window;
+  if (icon.startsWith('/') || (/^https?:/i.test(icon) && IMAGE_EXT.test(icon))) return { chain: [icon], emoji };
+  if (icon === 'favicon' || isDomain(icon) || /^https?:/i.test(icon)) return { chain: [site].filter(Boolean), emoji };
+  const slug = EMOJI[icon] || !icon ? service.id : icon;
+  return { chain: [`/icons/${encodeURIComponent(slug)}`, site].filter(Boolean), emoji };
 }
 
 function iconHtml(service, cls = 'svc-icon') {
-  const { src, emoji } = iconSources(service);
-  if (!src || state.failedIcons.has(src)) return `<span class="${cls} emoji" aria-hidden="true">${emoji}</span>`;
-  return `<span class="${cls}" aria-hidden="true"><img src="${attr(src)}" alt="" loading="lazy" data-emoji="${attr(emoji)}" /></span>`;
+  const { chain, emoji } = iconSources(service);
+  const usable = chain.filter((src) => !state.failedIcons.has(src));
+  if (!usable.length) return `<span class="${cls} emoji" aria-hidden="true">${emoji}</span>`;
+  return `<span class="${cls}" aria-hidden="true"><img src="${attr(usable[0])}" alt="" loading="lazy" data-next="${attr(usable.slice(1).join(' '))}" data-emoji="${attr(emoji)}" /></span>`;
 }
 
-// One capturing listener swaps any broken logo for its emoji and remembers the miss.
+// One capturing listener walks the fallback chain of a broken logo and remembers every miss.
 document.addEventListener('error', (event) => {
   const img = event.target;
   if (!(img instanceof HTMLImageElement) || !img.dataset.emoji) return;
   state.failedIcons.add(img.getAttribute('src'));
+  const next = (img.dataset.next || '').split(' ').filter((src) => src && !state.failedIcons.has(src));
+  if (next.length) {
+    img.dataset.next = next.slice(1).join(' ');
+    img.src = next[0];
+    return;
+  }
   const span = img.parentElement;
   span.classList.add('emoji');
   span.textContent = img.dataset.emoji;

@@ -6,6 +6,7 @@ import http from 'node:http';
 import { ConfigStore, normalizeIcon, normalizeService } from '../src/config-store.js';
 import { parseDockerHost, summarizeContainer, resolveSharedNetworks, matchContainer, suggestService, imageBase, createDockerClient } from '../src/docker.js';
 import { createIconStore, resolveSlug, normalizeSvg } from '../src/icons.js';
+import { iconCandidates, manifestCandidates, decodeDataUri, sniffImage, faviconSite, isDomain, createFaviconStore } from '../src/favicons.js';
 import { findProxiedService } from '../src/proxy-router.js';
 import { createAuth, trustProxySetting } from '../src/auth.js';
 import { createStatusMonitor } from '../src/status.js';
@@ -206,6 +207,53 @@ try {
   assert.equal(createDockerClient({ dockerHost: '' }).enabled, false);
 } finally {
   fakeEngine.close();
+}
+
+// Favicons: inline SVG data URIs with '>' inside, rel variants, mask-icon skipped, best candidate first.
+const page = `<head><link rel="mask-icon" href="/pin.svg"><link rel="shortcut icon" href="/favicon.ico">
+<link rel="apple-touch-icon" sizes="180x180" href="apple.png"><link rel="manifest" href="/site.webmanifest">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1'><rect fill='%23111'/></svg>" /></head>`;
+const found = iconCandidates(page, 'https://app.example.org/sub/');
+assert.ok(found.icons[0].href.startsWith('data:image/svg+xml,<svg'), 'inline svg wins');
+assert.equal(found.icons[1].href, 'https://app.example.org/sub/apple.png', 'relative href resolved against the page');
+assert.ok(!found.icons.some((icon) => icon.href.endsWith('/pin.svg')), 'mask-icon ignored');
+assert.equal(found.manifest, 'https://app.example.org/site.webmanifest');
+assert.equal(manifestCandidates({ icons: [{ src: 'i/192.png', sizes: '192x192' }, { src: 'i/512.png', sizes: '512x512' }] }, 'https://a.org/m.json').sort((a, b) => b.score - a.score)[0].href, 'https://a.org/i/512.png');
+const svgData = decodeDataUri(found.icons[0].href);
+assert.equal(sniffImage(svgData.body, svgData.type), 'image/svg+xml');
+assert.equal(sniffImage(Buffer.from('<!doctype html><html><body><svg></svg></body></html>')), null, 'HTML login pages are not icons');
+assert.equal(sniffImage(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a])), 'image/png');
+assert.equal(sniffImage(Buffer.from([0, 0, 1, 0, 1, 0])), 'image/x-icon');
+assert.ok(isDomain('latex.clippy.ipv64.net') && !isDomain('sonarr') && !isDomain('http://x.org'));
+assert.equal(normalizeIcon('latex.clippy.ipv64.net'), 'latex.clippy.ipv64.net');
+assert.equal(normalizeIcon('favicon'), 'favicon');
+assert.equal(faviconSite({ url: 'http://10.0.0.1:3000', icon: 'latex.example.org' }), 'https://latex.example.org');
+assert.equal(faviconSite({ url: 'http://10.0.0.1:3000', icon: 'https://site.example.org/app' }), 'https://site.example.org/app');
+assert.equal(faviconSite({ url: 'http://10.0.0.1:3000', icon: 'https://cdn.example.org/logo.png' }), 'http://10.0.0.1:3000');
+assert.equal(faviconSite({ url: 'http://10.0.0.1:3000', icon: 'media' }), 'http://10.0.0.1:3000');
+
+const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+const site = http.createServer((req, res) => {
+  if (req.url === '/') { res.setHeader('content-type', 'text/html'); return res.end('<link rel="icon" type="image/png" sizes="32x32" href="/fav32.png"><link rel="apple-touch-icon" href="/broken.png">'); }
+  if (req.url === '/broken.png') { res.setHeader('content-type', 'text/html'); return res.end('<html>login</html>'); }
+  if (req.url === '/fav32.png') { res.setHeader('content-type', 'image/png'); return res.end(pngBytes); }
+  if (req.url === '/moved') { res.statusCode = 302; res.setHeader('location', '/'); return res.end(); }
+  res.statusCode = 404; return res.end();
+});
+await new Promise((resolve) => site.listen(0, '127.0.0.1', resolve));
+const favTmp = await mkdtemp(path.join(tmpdir(), 'xp-dashboard-fav-'));
+try {
+  const favStore = createFaviconStore({ cacheDir: favTmp });
+  const siteBase = `http://127.0.0.1:${site.address().port}`;
+  const fav = await favStore.get(`${siteBase}/moved`);
+  assert.equal(fav?.type, 'image/png', 'follows redirects, skips HTML posing as an icon, falls to the next candidate');
+  assert.deepEqual(fav.body, pngBytes);
+  assert.equal((await readdir(favTmp)).filter((name) => name.startsWith('site-')).length, 1, 'favicon cached on disk');
+  assert.equal(await favStore.get('file:///etc/passwd'), null, 'only http(s)');
+  assert.equal(await createFaviconStore({}).get('http://127.0.0.1:1'), null, 'unreachable site is a clean miss');
+} finally {
+  site.close();
+  await rm(favTmp, { recursive: true, force: true });
 }
 
 console.log('unit-test ok');
