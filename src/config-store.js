@@ -172,6 +172,7 @@ function normalizeTheme(theme) {
         startHint: stringOr(theme.startHint, 'Click a shortcut to open the service. Proxied apps stay under this dashboard URL when enabled.', 240),
         startButton: stringOr(theme.startButton, 'start', 40),
         taskTitle: stringOr(theme.taskTitle, 'XP Server Dashboard', 80),
+        sort: theme.sort === 'manual' ? 'manual' : 'name',
       }
     : {};
 }

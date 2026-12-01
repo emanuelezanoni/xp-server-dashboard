@@ -5,7 +5,7 @@ const EMOJI = {
   clip: '📎', globe: '🌐', music: '🎵', photo: '🖼️', download: '⬇️', shield: '🛡️', bell: '🔔', tasks: '✅', mail: '✉️', cloud: '☁️', game: '🎮',
 };
 const PREFS_KEY = 'xp-dashboard:prefs';
-const defaults = { view: 'tiles', group: true, downFirst: false, clippy: true, wallpaper: null };
+const defaults = { view: 'tiles', group: true, downFirst: false, clippy: true, wallpaper: null, sort: null };
 const prefs = { ...defaults, ...safeJson(localStorage.getItem(PREFS_KEY)) };
 
 const state = {
@@ -173,9 +173,32 @@ function statusTitle(id) {
 
 /* ---------------------------------------------------------------- render: services */
 
+// Arrange by name (default) or keep the catalog order set with ▲▼ in the Service Manager.
+// Per-browser choice in View; the catalog default is theme.sort: name | manual.
+function sortMode() {
+  return prefs.sort || state.config?.theme?.sort || 'name';
+}
+
+const byName = (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true });
+
+function arranged(services) {
+  return sortMode() === 'name' ? [...services].sort((a, b) => byName(a.name, b.name)) : services;
+}
+
+function arrangedGroups(services) {
+  const groups = new Map();
+  for (const service of arranged(services)) {
+    const key = service.category || 'Services';
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(service);
+  }
+  const list = [...groups];
+  return sortMode() === 'name' ? list.sort((a, b) => byName(a[0], b[0])) : list;
+}
+
 function visibleServices() {
   const q = state.query.trim().toLowerCase();
-  let list = state.services.filter((service) => state.category === 'All' || (service.category || 'Services') === state.category);
+  let list = arranged(state.services.filter((service) => state.category === 'All' || (service.category || 'Services') === state.category));
   if (q) {
     const terms = q.split(/\s+/);
     list = list.filter((service) => {
@@ -240,13 +263,7 @@ function renderServices() {
   } else if (prefs.view === 'details') {
     el.grid.innerHTML = detailsHtml(list);
   } else if (prefs.group && state.category === 'All' && !state.query && !prefs.downFirst) {
-    const groups = new Map();
-    for (const service of list) {
-      const key = service.category || 'Services';
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(service);
-    }
-    el.grid.innerHTML = [...groups].map(([name, items]) => `
+    el.grid.innerHTML = arrangedGroups(list).map(([name, items]) => `
       <section class="group">
         <h2 class="group-title"><span>${escapeHtml(name)}</span><small>${items.length}</small></h2>
         <div class="tiles">${items.map(tileHtml).join('')}</div>
@@ -324,13 +341,7 @@ function renderStartMenu() {
   const pinned = state.services.slice(0, 8);
   const item = (service) => `<a class="sm-item" data-id="${attr(service.id)}" href="${attr(serviceHref(service))}" ${service.proxy ? '' : 'target="_blank" rel="noreferrer"'}>${iconHtml(service, 'svc-icon small')}<span><strong>${escapeHtml(service.name)}</strong><small>${escapeHtml(service.description || '')}</small></span><i class="dot ${statusOf(service.id).level}"></i></a>`;
   $('#smPinned').innerHTML = pinned.map(item).join('');
-  const groups = new Map();
-  for (const service of state.services) {
-    const key = service.category || 'Services';
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(service);
-  }
-  $('#smAll').innerHTML = [...groups].map(([name, items]) => `<div class="sm-group-title">${escapeHtml(name)}</div>${items.map(item).join('')}`).join('');
+  $('#smAll').innerHTML = arrangedGroups(state.services).map(([name, items]) => `<div class="sm-group-title">${escapeHtml(name)}</div>${items.map(item).join('')}`).join('');
 }
 
 function renderAll() {
@@ -664,7 +675,7 @@ $('.menubar').addEventListener('mouseover', (event) => {
 function renderMenuChecks() {
   $$('[data-check]').forEach((node) => {
     const [key, value] = node.dataset.check.split(':');
-    const current = key === 'wallpaper' ? document.body.dataset.wallpaper : prefs[key];
+    const current = key === 'wallpaper' ? document.body.dataset.wallpaper : key === 'sort' ? sortMode() : prefs[key];
     node.classList.toggle('checked', value === undefined ? Boolean(current) : current === value);
   });
 }
@@ -716,6 +727,8 @@ const commands = {
   'view-details': () => setView('details'),
   'toggle-group': () => { prefs.group = !prefs.group; savePrefs(); renderAll(); },
   'toggle-down-first': () => { prefs.downFirst = !prefs.downFirst; savePrefs(); renderAll(); },
+  'sort-name': () => { prefs.sort = 'name'; savePrefs(); renderAll(); renderMenuChecks(); },
+  'sort-manual': () => { prefs.sort = 'manual'; savePrefs(); renderAll(); renderMenuChecks(); },
   'toggle-clippy': () => {
     prefs.clippy = !prefs.clippy;
     savePrefs();
