@@ -146,7 +146,8 @@
               <label>ID <input name="id" required pattern="[a-z0-9][a-z0-9\-]*" maxlength="48" placeholder="jellyfin" /></label>
             </div>
             <label>Description <input name="description" maxlength="180" placeholder="Movies and shows" /></label>
-            <label>URL <input name="url" required type="url" placeholder="http://192.168.1.120:8096" /></label>
+            <label>URL <input name="url" required type="url" placeholder="https://jellyfin.example.net" /></label>
+            <label class="checkbox" title="For apps running on the computer you open the dashboard from (e.g. http://localhost:8384). The server does not check them; your browser does."><input name="local" type="checkbox" /> 💻 Runs on this device (not on the server)</label>
             <label>Category <input name="category" maxlength="60" placeholder="Media" list="categoryList" /></label>
           </fieldset>
           <fieldset class="icon-picker">

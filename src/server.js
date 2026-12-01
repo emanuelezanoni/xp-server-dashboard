@@ -100,7 +100,10 @@ const iconHeaders = (type) => ({
 app.get('/icons/site/:id', async (req, res) => {
   const service = configStore.get().services.find((item) => item.id === req.params.id);
   if (!service) return res.status(404).type('text/plain').send('Unknown service');
-  const icon = await favicons.get(faviconSite(service)).catch(() => null);
+  const site = faviconSite(service);
+  // A local service's URL points at the viewer's device; from here it would hit the dashboard host itself.
+  if (service.local && site === service.url) return res.status(404).set('Cache-Control', 'public, max-age=600').type('text/plain').send('Local service: no favicon');
+  const icon = await favicons.get(site).catch(() => null);
   if (!icon) return res.status(404).set('Cache-Control', 'public, max-age=600').type('text/plain').send('No favicon');
   res.set(iconHeaders(icon.type));
   return res.send(icon.body);

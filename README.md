@@ -165,6 +165,7 @@ Fields:
 - `proxy`: if `true`, the dashboard proxies the service under `path`; if `false`, `/go/:id` redirects to the target.
 - `path`: local proxy mount path. Use a unique trailing-slash path outside reserved prefixes `/api` and `/assets`. Matching is on path-segment boundaries and the longest path wins, so `/proxy/a/b/` can coexist with `/proxy/a/`. `/proxy/a` redirects to `/proxy/a/`.
 - `statusPath`: optional path appended to `url` for the status probe (e.g. `/health`). Any HTTP answer below 500 counts as up.
+- `local: true`: the app runs on the device you open the dashboard from (e.g. Syncthing at `http://127.0.0.1:8384`), not on the server. The server never probes or proxies it; your browser checks it instead (green if it answers, grey otherwise, never red) and the tile gets a 💻 badge. Local apps do not count in the server health totals. Browsers may block the check (Safari blocks `http://localhost` from an HTTPS page; recent Chrome may ask once for local-network access), which only leaves the dot grey.
 - `accent`: optional `#rrggbb` card color.
 
 `config/services.local.yaml` is gitignored on purpose. Keep real service names/URLs there; keep reusable examples in `config/services.example.yaml`.

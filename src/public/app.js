@@ -12,6 +12,7 @@ const state = {
   config: null,
   services: [],
   status: {},
+  localProbe: {},
   statusCheckedAt: null,
   category: 'All',
   query: '',
@@ -137,6 +138,11 @@ document.addEventListener('error', (event) => {
 
 function statusOf(id) {
   const entry = state.status[id] || {};
+  if (entry.state === 'local') {
+    // Probed by this browser, never by the server: green if it answered, grey otherwise (never red).
+    const probe = state.localProbe[id] || {};
+    return { level: probe.state === 'up' ? 'up' : probe.state ? 'local' : 'unknown', entry: { ...entry, ...probe, local: true }, container: null };
+  }
   const container = entry.container;
   let level = entry.state || 'unknown';
   if (container && container.state !== 'running') level = 'down';
@@ -147,7 +153,8 @@ function statusOf(id) {
 function statusLabel(id) {
   const { level, entry, container } = statusOf(id);
   const parts = [];
-  if (level === 'up') parts.push(entry.ms != null ? `Online · ${entry.ms} ms` : 'Online');
+  if (entry.local) parts.push(level === 'up' ? 'On this device' : level === 'local' ? 'This device · not answering' : 'This device · checking…');
+  else if (level === 'up') parts.push(entry.ms != null ? `Online · ${entry.ms} ms` : 'Online');
   else if (level === 'warn') parts.push('Unhealthy');
   else if (level === 'down') parts.push(container && container.state !== 'running' ? `Container ${container.state}` : 'Offline');
   else parts.push('Checking…');
@@ -155,8 +162,9 @@ function statusLabel(id) {
 }
 
 function statusTitle(id) {
-  const { entry, container } = statusOf(id);
+  const { level, entry, container } = statusOf(id);
   const lines = [];
+  if (entry.local) return `Runs on the device you are browsing from: checked by this browser, not by the server.\n${level === 'up' ? 'Answered' : 'No answer (not running here, or the browser blocked the check)'}${entry.ms != null && level === 'up' ? ` · ${entry.ms} ms` : ''}`;
   if (entry.state) lines.push(`HTTP probe: ${entry.state}${entry.code ? ` (${entry.code})` : ''}${entry.error ? ` · ${entry.error}` : ''}${entry.ms != null ? ` · ${entry.ms} ms` : ''}`);
   if (container) lines.push(`Container: ${container.state}${container.health ? ` (${container.health})` : ''}`);
   if (entry.checkedAt) lines.push(`Checked ${timeAgo(entry.checkedAt)}`);
@@ -198,6 +206,7 @@ function tileHtml(service) {
         <span class="tile-status" title="${attr(statusTitle(service.id))}"><i class="dot ${attr(level)}"></i><span>${escapeHtml(statusLabel(service.id))}</span></span>
       </span>
       ${service.proxy ? '<span class="tile-badge" title="Served under the dashboard URL">proxied</span>' : ''}
+      ${service.local ? '<span class="local-badge" title="Runs on this device, not on the server">💻</span>' : ''}
       <span class="tile-gear" data-edit="${attr(service.id)}" role="button" tabindex="-1" title="Settings (or right-click the tile)" aria-label="Settings for ${attr(service.name)}">⚙️</span>
     </a>`;
 }
@@ -215,7 +224,7 @@ function detailsHtml(list) {
           <td>${escapeHtml(service.category || 'Services')}</td>
           <td class="td-status" title="${attr(statusTitle(service.id))}"><i class="dot ${attr(level)}"></i>${escapeHtml(statusLabel(service.id).split(' · ')[0])}</td>
           <td class="td-ms">${entry.ms != null && level !== 'down' ? `${entry.ms} ms` : '—'}</td>
-          <td>${service.proxy ? 'Proxied' : 'Link'}</td>
+          <td>${service.local ? 'This device' : service.proxy ? 'Proxied' : 'Link'}</td>
         </tr>`;
       }).join('')}</tbody>
     </table>`;
@@ -289,7 +298,8 @@ function renderPlaces() {
 }
 
 function renderHealth() {
-  const ids = state.services.map((s) => s.id);
+  // Server health: apps on the viewer's own device do not count.
+  const ids = state.services.filter((s) => !s.local).map((s) => s.id);
   const levels = ids.map((id) => statusOf(id).level);
   const up = levels.filter((l) => l === 'up').length;
   const down = levels.filter((l) => l === 'down').length;
@@ -381,6 +391,37 @@ async function loadStatus() {
   } catch {
     // Status is decorative; keep the last known dots.
   }
+  probeLocalServices();
+}
+
+// Local services (💻) run on this device, so the browser checks them itself. no-cors: any answer, even opaque,
+// means something is listening; a network error means nothing answered or the browser refused the request
+// (mixed content, local-network permission). Neither case is shown as red.
+let localProbing = false;
+async function probeLocalServices() {
+  const locals = state.services.filter((service) => service.local && service.url);
+  if (localProbing || !locals.length) return;
+  localProbing = true;
+  try {
+    const results = await Promise.all(locals.map(async (service) => {
+      const started = performance.now();
+      try {
+        await fetch(service.url, { mode: 'no-cors', cache: 'no-store', credentials: 'omit', redirect: 'follow', signal: AbortSignal.timeout(2500) });
+        return [service.id, { state: 'up', ms: Math.round(performance.now() - started), checkedAt: Date.now() }];
+      } catch (error) {
+        return [service.id, { state: 'local', error: error?.name === 'TimeoutError' ? 'timeout' : 'no answer', checkedAt: Date.now() }];
+      }
+    }));
+    let changed = false;
+    for (const [id, result] of results) {
+      if (state.localProbe[id]?.state !== result.state) changed = true;
+      state.localProbe[id] = result;
+    }
+    patchStatus();
+    if (changed) { renderPlaces(); renderStartMenu(); }
+  } finally {
+    localProbing = false;
+  }
 }
 
 async function loadDocker(fresh = false) {
@@ -434,6 +475,7 @@ function updateDiscoverySummary() {
 function notifyTransitions(previous, next) {
   const changes = [];
   for (const service of state.services) {
+    if (service.local) continue;
     const before = previous[service.id]?.state;
     const after = next[service.id]?.state;
     if (before && after && before !== after && before !== 'unknown' && after !== 'unknown') changes.push([service, after]);
@@ -480,7 +522,7 @@ function greetWithStatus() {
   const down = state.services.filter((s) => statusOf(s.id).level === 'down');
   if (down.length === 1) clippySay(`It looks like ${down[0].name} is not answering. Everything else is fine. Probably.`, [['Show it', 'show-problems']]);
   else if (down.length > 1) clippySay(`It looks like ${down.length} services are down. Would you like to see them?`, [['Show problems', 'show-problems']]);
-  else if (state.services.length) clippySay(`All ${state.services.length} services are up. Suspicious. Enjoy it while it lasts.`);
+  else if (state.services.some((s) => !s.local)) clippySay(`All ${state.services.filter((s) => !s.local).length} server services are up. Suspicious. Enjoy it while it lasts.`);
 }
 
 /* ---------------------------------------------------------------- window manager */
@@ -766,7 +808,7 @@ document.addEventListener('keydown', (event) => {
 /* ---------------------------------------------------------------- service manager */
 
 function blankService() {
-  return { id: '', name: '', description: '', url: '', icon: '', category: 'Services', container: '', proxy: false, path: '', statusPath: '', accent: '' };
+  return { id: '', name: '', description: '', url: '', icon: '', category: 'Services', container: '', local: false, proxy: false, path: '', statusPath: '', accent: '' };
 }
 
 async function openManager(prefill = null, editId = null) {
@@ -799,7 +841,7 @@ function renderAdminList() {
     .map((service) => `
     <button class="admin-service ${service.id === state.selectedId ? 'selected' : ''}" type="button" data-id="${attr(service.id)}">
       ${iconHtml(service, 'svc-icon small')}
-      <span><strong>${escapeHtml(service.name)}</strong><small>${escapeHtml(service.category || 'Services')} · ${service.proxy ? 'proxied' : 'link'}</small></span>
+      <span><strong>${escapeHtml(service.name)}</strong><small>${escapeHtml(service.category || 'Services')} · ${service.local ? 'this device' : service.proxy ? 'proxied' : 'link'}</small></span>
       <i class="dot ${statusOf(service.id).level}"></i>
     </button>`).join('') || '<p class="tp-muted">No matches.</p>';
 }
@@ -824,6 +866,8 @@ function selectService(id) {
   $$('input, select, button', el.form).forEach((node) => { node.disabled = locked; });
   el.form.elements.id.disabled = locked || Boolean(id);
   el.form.elements.path.placeholder = `/proxy/${el.form.elements.id.value || 'id'}/`;
+  state.lastUrl = el.form.elements.url.value;
+  syncLocalField();
   $('#deleteService').disabled = locked || !id;
   $('#moveUp').disabled = locked || !id;
   $('#moveDown').disabled = locked || !id;
@@ -837,7 +881,9 @@ function selectService(id) {
 function formService() {
   const data = Object.fromEntries(new FormData(el.form).entries());
   data.id = el.form.elements.id.value.trim();
-  data.proxy = el.form.elements.proxy.checked;
+  data.local = el.form.elements.local.checked;
+  data.proxy = el.form.elements.proxy.checked && !data.local;
+  if (!data.local) delete data.local;
   data.path = data.path || `/proxy/${data.id}/`;
   for (const key of ['icon', 'container', 'statusPath', 'accent', 'description']) if (!data[key]) delete data[key];
   return data;
@@ -977,9 +1023,31 @@ el.form.addEventListener('input', (event) => {
   }
   if (event.target.name === 'id') el.form.elements.id.dataset.touched = 'true';
   if (event.target.id === 'accentPicker') el.form.elements.accent.value = event.target.value;
+  // Typing a localhost URL almost always means an app on this device: tick it (still editable).
+  if (event.target.name === 'url' && isLoopbackUrl(event.target.value) && !isLoopbackUrl(state.lastUrl || '')) el.form.elements.local.checked = true;
+  if (event.target.name === 'url') state.lastUrl = event.target.value;
+  if (event.target.name === 'url' || event.target.name === 'local') syncLocalField();
   setDirty(true);
   updatePreview();
 });
+
+function isLoopbackUrl(value) {
+  try {
+    const host = new URL(value).hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    return host === 'localhost' || host.endsWith('.localhost') || host === '::1' || /^127(\.\d{1,3}){3}$/.test(host);
+  } catch {
+    return false;
+  }
+}
+
+// Local apps are opened by the browser directly: they cannot be proxied.
+function syncLocalField() {
+  const { local, proxy, path } = el.form.elements;
+  const locked = !state.writesEnabled || state.saving;
+  if (local.checked) proxy.checked = false;
+  proxy.disabled = locked || local.checked;
+  path.disabled = locked || local.checked;
+}
 
 /* Unsaved edits: Revert reloads the last saved version; switching or closing asks first. */
 function setDirty(dirty) {

@@ -214,6 +214,14 @@ button { font: inherit; color: inherit; }
   color: white; background: var(--accent);
 }
 
+/* 💻 on the icon's corner: the app runs on the viewer's device, not on the server. */
+.local-badge {
+  position: absolute; left: 40px; top: calc(50% + 6px); width: 20px; height: 20px; display: grid; place-items: center;
+  font-size: 12px; line-height: 1; background: #fff; border: 1px solid #9db5e0; border-radius: 4px;
+  box-shadow: 0 1px 2px rgba(0,0,0,.25); pointer-events: none;
+}
+body[data-view="icons"] .local-badge { left: calc(50% + 10px); top: 42px; }
+.dot.local { background: radial-gradient(circle at 35% 30%, #e4e4e4, #a8a8a8 60%); }
 .svc-icon {
   flex: none; display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px;
   overflow: hidden; filter: drop-shadow(1px 2px 1px rgba(0,0,0,.22));

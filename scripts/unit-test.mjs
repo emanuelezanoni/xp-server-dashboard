@@ -3,7 +3,7 @@ import { mkdtemp, writeFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { ConfigStore, normalizeIcon, normalizeService } from '../src/config-store.js';
+import { ConfigStore, normalizeIcon, normalizeService, publicService } from '../src/config-store.js';
 import { parseDockerHost, summarizeContainer, resolveSharedNetworks, matchContainer, suggestService, imageBase, createDockerClient, guessCategory } from '../src/docker.js';
 import { createIconStore, resolveSlug, normalizeSvg } from '../src/icons.js';
 import { iconCandidates, manifestCandidates, decodeDataUri, sniffImage, faviconSite, isDomain, createFaviconStore } from '../src/favicons.js';
@@ -85,6 +85,18 @@ await monitor.refresh();
 const { status } = monitor.snapshot();
 assert.deepEqual([status.ok.state, status.locked.state, status.broken.state, status.dead.state], ['up', 'up', 'down', 'down']);
 upstream.close();
+// Local services (on the viewer's device) are never probed by the server.
+{
+  const mine = normalizeService({ id: 'st', name: 'Syncthing', url: 'http://127.0.0.1:8384', local: true, proxy: true });
+  assert.equal(mine.local, true);
+  assert.equal(mine.proxy, false, 'local services are never proxied');
+  assert.equal(normalizeService({ id: 'native', name: 'Native', url: 'http://127.0.0.1:9000' }).local, false, 'loopback alone is not local (native installs)');
+  assert.equal(normalizeService({ id: 'lan', name: 'NAS', url: 'http://192.168.1.5', local: true }).local, true);
+  assert.equal(normalizeService({ id: 'srv', name: 'Srv', url: 'http://100.111.1.120:8989' }).local, false);
+  assert.equal(publicService(mine).url, 'http://127.0.0.1:8384', 'browser needs local URLs to probe them');
+  assert.equal(publicService(normalizeService({ id: 'srv', name: 'Srv', url: 'http://100.111.1.120:8989' })).url, undefined, 'server URLs stay private');
+}
+assert.equal((await monitor.probe({ id: 'mine', url: 'http://192.0.2.1:8384', local: true })).state, 'local');
 
 // A TLS certificate error means a server answered: self-signed admin UIs count as up; other errors stay down.
 const realFetch = globalThis.fetch;

@@ -107,7 +107,8 @@ export class ConfigStore {
 
 // iconRev changes when the favicon source changes, so browsers drop a cached /icons/site/<id>.
 export function publicService({ url, ...service }) {
-  return { ...service, iconRev: iconRevision({ ...service, url }) };
+  // Server URLs stay private; a local service's URL points at the viewer's own device and the browser needs it to check it.
+  return { ...service, ...(service.local ? { url } : {}), iconRev: iconRevision({ ...service, url }) };
 }
 
 export function normalizeConfig(parsed) {
@@ -129,7 +130,10 @@ export function normalizeService(service) {
   if (!/^[a-z0-9][a-z0-9-]*$/.test(id)) throw new Error(`Invalid service id '${id}': use lowercase letters, numbers, and dashes`);
   const name = requiredString(service.name, `name for ${id}`, 80);
   const url = normalizeTargetUrl(requiredString(service.url, `url for ${id}`, 600), id);
-  const proxy = Boolean(service.proxy);
+  // Local = runs on the device the dashboard is opened from (http://localhost:8384): the browser opens and checks it,
+  // the server never probes or proxies it. Explicit only: a native (non-Docker) install may list its own 127.0.0.1 apps.
+  const local = Boolean(service.local);
+  const proxy = Boolean(service.proxy) && !local;
   const path = normalizeProxyPath(service.path || `/proxy/${id}/`, id);
   return {
     id,
@@ -139,6 +143,7 @@ export function normalizeService(service) {
     icon: normalizeIcon(service.icon),
     category: stringOr(service.category, 'Services', 60),
     container: normalizeContainer(service.container, id),
+    local,
     proxy,
     path,
     statusPath: service.statusPath ? normalizeStatusPath(service.statusPath, id) : null,
@@ -151,7 +156,7 @@ function denormalizeConfig(config) {
     title: config.title,
     subtitle: config.subtitle,
     theme: config.theme,
-    services: config.services.map((service) => Object.fromEntries(Object.entries(service).filter(([, value]) => value !== null && value !== ''))),
+    services: config.services.map((service) => Object.fromEntries(Object.entries(service).filter(([key, value]) => value !== null && value !== '' && !(key === 'local' && !value)))),
   };
 }
 
