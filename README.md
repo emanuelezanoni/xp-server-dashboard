@@ -92,6 +92,32 @@ and the OpenAI Codex CLI (pinned + sha256, used only to sign in). Each account g
 - **Copilot:** CodexBar's own GitHub device login.
 - Several accounts per provider are fine (two Claude subscriptions = two sign-ins). Cookies, tokens and source
   overrides stay available under *Other ways to connect*.
+- Who an account is (email, organization, plan) is read from the official CLI's own files in that account's home
+  (`~/.claude.json`, the Codex `id_token` claims), so it shows up on every refresh. Two sign-ins that land on the same
+  login are flagged.
+
+What the window shows, tab by tab:
+
+- **Usage:** one card per account with every window CodexBar reports (session, weekly, model-specific and extra
+  windows), a pace marker where usage "should" be by now, the run-out estimate, a 24 h sparkline, bonus resets
+  (*Limit Reset Credits*: count, expiry, a link to the provider page where you spend them; CodexBar never redeems
+  them, neither does the dashboard), credits, extra-usage spend, code-review quota, plan renewal, provider status
+  and CodexBar's detail sections. *All data* lists every field as a property sheet, with *Copy as JSON*.
+- **Performance:** Task Manager graphs per window over 24 h / 7 days / 30 days, LED gauge, reset markers.
+- **Events:** Event Viewer list of what happened: limits passed (50/75/90/100 %), limit resets, "runs out before
+  the reset" pace warnings, bonus resets appearing or about to expire, sign-in problems, provider outages.
+- **Options:** browser notifications (per kind, threshold), balloon tips, used vs remaining bars, countdown vs clock.
+
+The server keeps watching every 5 minutes with no browser open (`src/ai-monitor.js`): readings go to
+`config/codexbar/monitor.json` (0600, numbers and labels only, 35 days), transitions become events. Any open
+dashboard tab or gadget turns new events into notifications; the event id is the notification tag, so several tabs
+never double up. A minimal service worker (`/sw.js`) only shows notifications and focuses the dashboard on click:
+no caching, no push service, nothing leaves the network.
+
+**Gadget:** a small always-on-top AI meter on the desktop (View → AI usage gadget; drag it, double-click to roll it
+up). It also exists stand-alone at `/gadget`, a tiny page to keep in its own window or install as an app (Chrome/Edge:
+Install page as app), with its own notification bell. The tray icon is a live two-bar meter (worst short and long
+window) with the numbers in its tooltip.
 
 ## Keyboard
 

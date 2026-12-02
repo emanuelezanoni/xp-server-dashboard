@@ -1,0 +1,15 @@
+{
+  "id": "/gadget",
+  "name": "AI Usage (XP Server Dashboard)",
+  "short_name": "AI Usage",
+  "start_url": "/gadget",
+  "scope": "/gadget",
+  "display": "standalone",
+  "background_color": "#ece9d8",
+  "theme_color": "#0a246a",
+  "icons": [
+    { "src": "/assets/ai-usage.svg", "type": "image/svg+xml", "sizes": "any" },
+    { "src": "/assets/ai-usage-192.png", "type": "image/png", "sizes": "192x192" },
+    { "src": "/assets/ai-usage-512.png", "type": "image/png", "sizes": "512x512" }
+  ]
+}

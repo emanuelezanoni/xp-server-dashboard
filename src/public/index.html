@@ -52,6 +52,7 @@
             <button type="button" data-cmd="wallpaper-autumn" data-check="wallpaper:autumn">Wallpaper: Autumn</button>
             <button type="button" data-cmd="wallpaper-midnight" data-check="wallpaper:midnight">Wallpaper: Midnight</button>
             <button type="button" data-cmd="wallpaper-classic" data-check="wallpaper:classic">Wallpaper: Classic teal</button>
+            <button type="button" data-cmd="toggle-ai-gadget" data-check="aiGadget" data-ai hidden>AI usage gadget on desktop</button>
           </div>
         </div>
         <div class="menu" data-menu="tools">
@@ -248,10 +249,22 @@
       </header>
       <div class="xp-tabs" role="tablist">
         <button type="button" class="xp-tab active" role="tab" data-ai-tab="usage">Usage</button>
+        <button type="button" class="xp-tab" role="tab" data-ai-tab="performance">Performance</button>
+        <button type="button" class="xp-tab" role="tab" data-ai-tab="events">Events</button>
         <button type="button" class="xp-tab" role="tab" data-ai-tab="accounts">Accounts</button>
+        <button type="button" class="xp-tab" role="tab" data-ai-tab="options">Options</button>
       </div>
       <div class="xp-tab-page" data-ai-page="usage">
         <div id="aiUsage" class="ai-usage" aria-live="polite"></div>
+      </div>
+      <div class="xp-tab-page" data-ai-page="performance" hidden>
+        <div id="aiPerf" class="ai-perf"></div>
+      </div>
+      <div class="xp-tab-page" data-ai-page="events" hidden>
+        <div id="aiEvents" class="ai-events-page"></div>
+      </div>
+      <div class="xp-tab-page" data-ai-page="options" hidden>
+        <div id="aiOptions" class="ai-options"></div>
       </div>
       <div class="xp-tab-page ai-accounts" data-ai-page="accounts" hidden>
         <aside class="ai-provider-pane">

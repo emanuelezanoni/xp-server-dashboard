@@ -32,6 +32,7 @@ export function createCodexBar({
   let inflight = null;
   let lock = Promise.resolve();
   const logins = new Map();
+  const listeners = new Set();
 
   // Every config mutation (CLI or direct JSON edit) runs one at a time.
   function serialized(fn) {
@@ -428,7 +429,8 @@ export function createCodexBar({
       const cred = await readJson(credPath(meta.provider, dir));
       // Only non-secret facts leave this function: expiry, never the tokens.
       const expiresAt = meta.provider === 'claude' ? Number(cred?.claudeAiOauth?.expiresAt) || null : null;
-      list.push({ id, provider: meta.provider, label: meta.label || '', email: meta.email || '', createdAt: meta.createdAt || null, connected: Boolean(cred), expiresAt });
+      const identity = meta.identity || {};
+      list.push({ id, provider: meta.provider, label: meta.label || '', email: identity.email || '', identity, createdAt: meta.createdAt || null, connected: Boolean(cred), expiresAt });
     }
     return list.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
   }
@@ -534,64 +536,247 @@ export function createCodexBar({
   }
 
   // Claude access tokens are short-lived. Let Claude Code renew its own login ahead of expiry, so CodexBar always
-  // reads a fresh token and never has to rotate the refresh token behind Claude Code's back.
+  // reads a fresh token and never has to rotate the refresh token behind Claude Code's back. `auth status` is also
+  // the fallback for who the account is when Claude Code's own config has no profile yet.
+  const statusCheckedAt = new Map();
+  async function claudeAuthStatus(account, { force = false } = {}) {
+    if (!officialAvailable.claude) return null;
+    const last = statusCheckedAt.get(account.id) || 0;
+    if (!force && Date.now() - last < 60 * 60 * 1000) return null;
+    statusCheckedAt.set(account.id, Date.now());
+    const result = await run(['auth', 'status', '--json'], { command: claudeBin, env: accountEnv('claude', accountDir(account.id)), timeout: 30_000 }).catch(() => null);
+    const parsed = parseJson(result?.stdout);
+    return parsed && !Array.isArray(parsed) ? parsed : null;
+  }
+
   async function keepFresh(account) {
     if (account.provider !== 'claude' || !account.expiresAt || !officialAvailable.claude) return;
     if (account.expiresAt - Date.now() > 30 * 60 * 1000) return;
-    await run(['auth', 'status'], { command: claudeBin, env: accountEnv('claude', accountDir(account.id)), timeout: 30_000 }).catch(() => {});
+    await claudeAuthStatus(account, { force: true });
+  }
+
+  const text = (value, max = 200) => (typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : null);
+  const looksLikeEmail = (value) => (text(value) && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim()) ? value.trim().toLowerCase() : null);
+
+  function jwtClaims(token) {
+    const part = String(token || '').split('.')[1];
+    if (!part) return null;
+    try { return JSON.parse(Buffer.from(part, 'base64url').toString('utf8')); } catch { return null; }
+  }
+
+  // Who an account is, from the provider CLI's own files in that account's home: no network, nothing secret kept.
+  // CodexBar looks the Claude email up in a fire-and-forget request that a one-shot CLI run often exits before, so
+  // without this the email shows up for one account and not the other depending on timing.
+  async function localIdentity(account) {
+    const dir = accountDir(account.id);
+    if (account.provider === 'claude') {
+      const oauth = (await readJson(path.join(dir, '.claude.json')))?.oauthAccount || {};
+      let found = { email: looksLikeEmail(oauth.emailAddress), org: text(oauth.organizationName, 120), name: text(oauth.displayName, 120) };
+      if (!found.email) {
+        const status = await claudeAuthStatus(account);
+        if (status) found = { ...found, email: looksLikeEmail(status.email || status.emailAddress || status.account?.email), org: found.org || text(status.orgName || status.organizationName, 120), plan: text(status.subscriptionType || status.planTier, 60) };
+      }
+      return found;
+    }
+    if (account.provider === 'codex') {
+      const tokens = (await readJson(path.join(dir, '.codex', 'auth.json')))?.tokens || {};
+      const claims = jwtClaims(tokens.id_token) || {};
+      const auth = claims['https://api.openai.com/auth'] || {};
+      return { email: looksLikeEmail(claims.email), plan: text(auth.chatgpt_plan_type, 60), org: null, name: text(claims.name, 120) };
+    }
+    return {};
+  }
+
+  // Remember identity facts in the account's metadata so they stay put across refreshes and restarts.
+  async function rememberIdentity(account, found) {
+    const file = path.join(accountDir(account.id), 'account.json');
+    const meta = await readJson(file);
+    if (!meta) return;
+    const next = { ...(meta.identity || {}) };
+    for (const key of ['email', 'org', 'plan', 'name']) if (found[key]) next[key] = found[key];
+    if (JSON.stringify(next) === JSON.stringify(meta.identity || {})) return;
+    await fs.writeFile(file, JSON.stringify({ ...meta, identity: next }), { mode: 0o600 });
   }
 
   async function fetchLoginAccount(account) {
     const dir = accountDir(account.id);
     await keepFresh(account);
     if (!(await fs.stat(path.join(dir, 'codexbar.json')).catch(() => null))) await writeAccountConfig(account.provider, dir);
-    const result = await run(['usage', '--json', '--status', '--provider', account.provider], { env: accountEnv(account.provider, dir) });
+    const [result, local] = await Promise.all([
+      run(['usage', '--json', '--status', '--provider', account.provider], { env: accountEnv(account.provider, dir) }),
+      localIdentity(account).catch(() => ({})),
+    ]);
     const parsed = parseJson(result.stdout);
     const found = Array.isArray(parsed) ? parsed.flat() : parsed && typeof parsed === 'object' ? [parsed] : [];
-    if (!found.length) return [{ provider: account.provider, error: { message: cleanError(result.stderr) || `exit ${result.code}` } }];
-    return found.map((entry) => ({ ...entry, account: account.label || entry.usage?.identity?.accountEmail || entry.usage?.accountEmail || OFFICIAL[account.provider].name, loginAccountId: account.id }));
+    const reported = found.map((entry) => looksLikeEmail(entry?.usage?.identity?.accountEmail || entry?.usage?.accountEmail)).find(Boolean);
+    const identity = { ...(account.identity || {}), ...Object.fromEntries(Object.entries(local).filter(([, v]) => v)), ...(reported ? { email: reported } : {}) };
+    await rememberIdentity(account, identity).catch(() => {});
+    const base = { account: account.label || identity.email || OFFICIAL[account.provider].name, loginAccountId: account.id, knownIdentity: identity };
+    if (!found.length) return [{ provider: account.provider, ...base, error: { message: cleanError(result.stderr) || `exit ${result.code}` } }];
+    return found.map((entry) => ({ ...entry, ...base }));
   }
 
-  // Only what the usage window needs: no credentials, no raw upstream bodies.
-  function slimWindow(window) {
+  // ---- What leaves the server: an explicit allow-list of CodexBar's usage JSON. No credentials, no account IDs,
+  // no raw upstream bodies; strings are capped, URLs must be https, arrays are bounded.
+  const num = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null);
+  const when = (value) => (typeof value === 'string' && !Number.isNaN(Date.parse(value)) ? value : typeof value === 'number' && Number.isFinite(value) ? new Date(value > 1e12 ? value : value * 1000).toISOString() : null);
+  const https = (value) => { const url = text(value, 500); return url && /^https:\/\/[^\s"'<>]+$/.test(url) ? url : null; };
+  const bool = (value) => (typeof value === 'boolean' ? value : null);
+
+  function windowView(window, extra = {}) {
     if (!window || typeof window !== 'object') return null;
     return {
-      usedPercent: Number.isFinite(window.usedPercent) ? window.usedPercent : null,
-      windowMinutes: window.windowMinutes ?? null,
-      resetsAt: window.resetsAt || null,
-      resetDescription: window.resetDescription || null,
-      label: window.label || null,
+      usedPercent: num(window.usedPercent),
+      windowMinutes: num(window.windowMinutes),
+      resetsAt: when(window.resetsAt),
+      resetDescription: text(window.resetDescription, 120),
+      label: text(window.title, 80),
+      quotaLimit: num(window.quotaLimit),
+      quotaUnit: text(window.quotaUnit, 40),
+      nextRegenPercent: num(window.nextRegenPercent),
+      synthetic: Boolean(window.isSyntheticPlaceholder),
+      ...extra,
     };
   }
 
-  function slimEntry(entry) {
+  function paceView(pace) {
+    if (!pace || typeof pace !== 'object') return null;
+    return {
+      stage: text(pace.stage, 40),
+      deltaPercent: num(pace.deltaPercent),
+      expectedUsedPercent: num(pace.expectedUsedPercent),
+      willLastToReset: bool(pace.willLastToReset),
+      etaSeconds: num(pace.etaSeconds),
+      runOutProbability: num(pace.runOutProbability),
+      summary: text(pace.summary, 200),
+    };
+  }
+
+  function creditEvents(list, max = 30) {
+    return (Array.isArray(list) ? list : []).slice(0, max).map((event) => ({ date: when(event?.date), service: text(event?.service, 60), creditsUsed: num(event?.creditsUsed) })).filter((event) => event.date);
+  }
+
+  function detailSection(section) {
+    const chart = section?.chart && typeof section.chart === 'object' ? {
+      kind: section.chart.kind === 'line' ? 'line' : 'bars',
+      title: text(section.chart.title, 80),
+      unit: text(section.chart.unit, 20),
+      points: (Array.isArray(section.chart.points) ? section.chart.points : []).slice(-120).map((point) => ({ label: String(point?.label ?? '').slice(0, 40), value: num(point?.value) ?? 0 })),
+    } : null;
+    return {
+      title: text(section?.title, 120),
+      rows: (Array.isArray(section?.rows) ? section.rows : []).slice(0, 24).map((row) => ({
+        label: String(row?.label ?? '').slice(0, 120),
+        value: String(row?.value ?? '').slice(0, 120),
+        secondary: row?.secondaryValue != null ? String(row.secondaryValue).slice(0, 120) : null,
+        severity: ['warning', 'critical'].includes(row?.severity) ? row.severity : null,
+        progress: row?.progress && num(row.progress.total) ? { used: num(row.progress.used) ?? 0, total: num(row.progress.total), expectedUsed: num(row.progress.expectedUsed) } : null,
+      })),
+      chart: chart?.points.length ? chart : null,
+    };
+  }
+
+  // Where the provider lets you act on what is shown (use a saved reset, buy credits, check the plan).
+  const MANAGE = {
+    claude: 'https://claude.ai/settings/usage',
+    codex: 'https://chatgpt.com/codex/settings/usage',
+    copilot: 'https://github.com/settings/copilot',
+  };
+
+  function entryView(entry) {
     const u = entry.usage || {};
     const identity = u.identity || {};
+    const known = entry.knownIdentity || {};
     const labels = entry.rateWindowLabels || u.rateWindowLabels || {};
+    const windows = [];
+    for (const slot of ['primary', 'secondary', 'tertiary']) {
+      const view = windowView(u[slot], { id: slot, slot, pace: paceView(entry.pace?.[slot]) });
+      if (!view) continue;
+      if (labels[slot]) view.label = text(labels[slot], 80);
+      windows.push(view);
+    }
+    for (const named of (Array.isArray(u.extraRateWindows) ? u.extraRateWindows : []).slice(0, 12)) {
+      const view = windowView(named?.window, { id: `x-${String(named?.id ?? windows.length).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40)}`, slot: 'extra', pace: null, usageKnown: named?.usageKnown !== false });
+      if (!view) continue;
+      if (named?.title) view.label = text(named.title, 80);
+      windows.push(view);
+    }
+    const credits = entry.credits && typeof entry.credits === 'object' ? {
+      remaining: num(entry.credits.remaining),
+      available: bool(entry.credits.creditsAvailable),
+      limit: entry.credits.codexCreditLimit ? {
+        title: text(entry.credits.codexCreditLimit.title, 80),
+        used: num(entry.credits.codexCreditLimit.used),
+        limit: num(entry.credits.codexCreditLimit.limit),
+        remaining: num(entry.credits.codexCreditLimit.remaining),
+        resetsAt: when(entry.credits.codexCreditLimit.resetsAt),
+      } : null,
+      events: creditEvents(entry.credits.events, 20),
+    } : null;
+    const codexCredits = (Array.isArray(u.codexResetCredits?.credits) ? u.codexResetCredits.credits : []).slice(0, 50).map((credit) => ({
+      status: text(credit?.status, 20),
+      title: text(credit?.title, 120),
+      description: text(credit?.description, 200),
+      grantedAt: when(credit?.grantedAt ?? credit?.granted_at),
+      expiresAt: when(credit?.expiresAt ?? credit?.expires_at),
+      redeemedAt: when(credit?.redeemedAt ?? credit?.redeemed_at),
+    }));
+    const resetCredits = entry.resetCredits || codexCredits.length ? {
+      available: num(entry.resetCredits?.available) ?? codexCredits.filter((credit) => credit.status === 'available').length,
+      nextExpiresAt: when(entry.resetCredits?.nextExpiresAt),
+      list: codexCredits,
+    } : null;
+    const cost = u.providerCost && typeof u.providerCost === 'object' ? {
+      used: num(u.providerCost.used),
+      limit: num(u.providerCost.limit),
+      personalUsed: num(u.providerCost.personalUsed),
+      balance: num(u.providerCost.balance),
+      currency: text(u.providerCost.currencyCode, 8) || 'USD',
+      period: text(u.providerCost.period, 40),
+      resetsAt: when(u.providerCost.resetsAt),
+    } : null;
+    const dash = entry.openaiDashboard && typeof entry.openaiDashboard === 'object' ? entry.openaiDashboard : null;
+    const openai = dash ? {
+      codeReviewRemainingPercent: num(dash.codeReviewRemainingPercent),
+      codeReview: windowView(dash.codeReviewLimit),
+      creditsRemaining: num(dash.creditsRemaining),
+      plan: text(dash.accountPlan, 60),
+      purchaseUrl: https(dash.creditsPurchaseURL),
+      subscriptionRenewsAt: when(dash.subscriptionRenewsAt),
+      subscriptionExpiresAt: when(dash.subscriptionExpiresAt),
+      daily: (Array.isArray(dash.dailyBreakdown) ? dash.dailyBreakdown : []).slice(-31).map((day) => ({
+        day: text(day?.day, 20),
+        total: num(day?.totalCreditsUsed) ?? 0,
+        services: (Array.isArray(day?.services) ? day.services : []).slice(0, 12).map((service) => ({ service: text(service?.service, 60), creditsUsed: num(service?.creditsUsed) ?? 0 })),
+      })).filter((day) => day.day),
+      events: creditEvents(dash.creditEvents, 30),
+      updatedAt: when(dash.updatedAt),
+    } : null;
+    const email = looksLikeEmail(identity.accountEmail || u.accountEmail) || known.email || looksLikeEmail(dash?.signedInEmail) || null;
     return {
       provider: entry.provider,
       account: entry.account || null,
       loginAccountId: entry.loginAccountId || null,
-      source: entry.source || null,
+      source: text(entry.source, 40),
+      cliVersion: text(entry.version, 40),
       error: entry.error ? cleanError(entry.error.message || entry.error) : null,
-      email: identity.accountEmail || u.accountEmail || null,
-      plan: identity.loginMethod || u.loginMethod || null,
-      updatedAt: u.updatedAt || null,
-      windows: ['primary', 'secondary', 'tertiary']
-        .map((slot) => ({ slot, label: labels[slot] || null, ...slimWindow(u[slot]) }))
-        .filter((window) => window.usedPercent != null || window.resetsAt),
-      extra: (u.extraRateWindows || u.extraWindows || []).map(slimWindow).filter(Boolean).slice(0, 6),
-      pace: entry.pace ? Object.fromEntries(Object.entries(entry.pace).map(([slot, pace]) => [slot, pace?.summary || null])) : null,
-      credits: entry.credits && Number.isFinite(entry.credits.remaining) ? { remaining: entry.credits.remaining } : null,
-      cost: u.providerCost && typeof u.providerCost === 'object'
-        ? { used: u.providerCost.used ?? null, limit: u.providerCost.limit ?? null, balance: u.providerCost.balance ?? null, currency: u.providerCost.currencyCode || 'USD', period: u.providerCost.period || null }
-        : null,
-      details: (u.details || []).slice(0, 6).map((section) => ({
-        title: section.title || null,
-        rows: (section.rows || []).slice(0, 12).map((row) => ({ label: String(row.label ?? ''), value: String(row.value ?? ''), secondary: row.secondaryValue != null ? String(row.secondaryValue) : null })),
-      })),
-      subscriptionRenewsAt: u.subscriptionRenewsAt || entry.subscriptionRenewsAt || null,
-      status: entry.status ? { indicator: entry.status.indicator || null, description: entry.status.description || null } : null,
+      diagnostic: entry.diagnostic ? cleanError(entry.diagnostic) : null,
+      email,
+      organization: text(identity.accountOrganization || u.accountOrganization, 120) || known.org || null,
+      plan: text(identity.loginMethod || u.loginMethod, 60) || openai?.plan || known.plan || null,
+      updatedAt: when(u.updatedAt),
+      confidence: text(u.dataConfidence, 20),
+      windows: windows.filter((window) => window.usedPercent != null || window.resetsAt),
+      credits,
+      resetCredits,
+      cost,
+      openai,
+      details: (Array.isArray(u.details) ? u.details : []).slice(0, 8).map(detailSection),
+      subscriptionRenewsAt: when(u.subscriptionRenewsAt || entry.subscriptionRenewsAt) || openai?.subscriptionRenewsAt || null,
+      subscriptionExpiresAt: when(u.subscriptionExpiresAt) || openai?.subscriptionExpiresAt || null,
+      status: entry.status ? { indicator: text(entry.status.indicator, 20), description: text(entry.status.description, 200), updatedAt: when(entry.status.updatedAt), url: https(entry.status.url) } : null,
+      manageUrl: MANAGE[entry.provider] || null,
+      ageSeconds: num(entry.ageSeconds),
     };
   }
 
@@ -608,7 +793,7 @@ export function createCodexBar({
     const signedIn = (await loginAccounts()).filter((account) => account.connected);
     const results = await Promise.all(jobs);
     const entries = [];
-    for (const batch of await Promise.all(signedIn.map((account) => fetchLoginAccount(account).catch((error) => [{ provider: account.provider, account: account.label, error: { message: error.message } }])))) entries.push(...batch);
+    for (const batch of await Promise.all(signedIn.map((account) => fetchLoginAccount(account).catch((error) => [{ provider: account.provider, account: account.label, loginAccountId: account.id, knownIdentity: account.identity, error: { message: error.message } }])))) entries.push(...batch);
     let lastError = null;
     for (const { result, skip } of results) {
       const parsed = parseJson(result.stdout);
@@ -617,8 +802,17 @@ export function createCodexBar({
       if (!found.length && result.code !== 0) lastError = cleanError(result.stderr) || `exit ${result.code}`;
     }
     const names = new Map(list.map((provider) => [provider.id, provider.name]));
-    const slim = entries.filter((entry) => entry && entry.provider).map((entry) => ({ ...slimEntry(entry), name: names.get(entry.provider) || entry.provider }));
-    usage = { providers: slim, updatedAt: new Date().toISOString(), error: slim.length ? null : lastError, enabledCount: active.length + signedIn.length, version };
+    const views = entries.filter((entry) => entry && entry.provider).map((entry) => ({ ...entryView(entry), name: names.get(entry.provider) || entry.provider }));
+    // Two sign-ins that turn out to be the same login (browser still signed in to the first one) get flagged.
+    const seen = new Map();
+    for (const view of views) {
+      if (!view.email || !view.loginAccountId) continue;
+      const key = `${view.provider}|${view.email}`;
+      if (seen.has(key)) view.duplicateOf = seen.get(key);
+      else seen.set(key, view.account);
+    }
+    usage = { providers: views, updatedAt: new Date().toISOString(), error: views.length ? null : lastError, enabledCount: active.length + signedIn.length, version };
+    for (const listener of listeners) { try { listener(usage); } catch (error) { console.warn(`AI usage listener failed: ${error.message}`); } }
     return usage;
   }
 
@@ -657,6 +851,8 @@ export function createCodexBar({
     removeLoginAccount,
     renameLoginAccount,
     loginAccounts,
-    _internals: { slimEntry, cleanError, parseJson },
+    onUpdate(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+    get current() { return usage; },
+    _internals: { entryView, cleanError, parseJson, jwtClaims },
   };
 }

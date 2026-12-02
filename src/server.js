@@ -12,6 +12,7 @@ import { createHostScanner } from './hostscan.js';
 import { createIconStore, normalizeSvg } from './icons.js';
 import { createFaviconStore, faviconSite, isDomain } from './favicons.js';
 import { createCodexBar } from './codexbar.js';
+import { createAiMonitor } from './ai-monitor.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -48,11 +49,19 @@ const codexbar = createCodexBar({
   configPath: process.env.CODEXBAR_CONFIG ?? (process.env.CODEXBAR === 'false' ? '' : path.join(path.dirname(configStore.configPath), 'codexbar', 'config.json')),
 });
 await codexbar.prepare().catch((error) => console.warn(`CodexBar unavailable: ${error.message}`));
+// History for the Performance graphs and events for notifications, kept next to the CodexBar config.
+const aiMonitor = createAiMonitor({
+  codexbar,
+  file: codexbar.enabled ? path.join(path.dirname(process.env.CODEXBAR_CONFIG || path.join(path.dirname(configStore.configPath), 'codexbar', 'config.json')), 'monitor.json') : '',
+});
+if (codexbar.enabled) await aiMonitor.start().catch((error) => console.warn(`AI monitor unavailable: ${error.message}`));
 const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
 const build = String(process.env.BUILD_SHA || '').slice(0, 12) || 'dev';
 const version = { version: pkg.version, build, startedAt: Date.now() };
 // Asset URLs carry the build id so a new image is never hidden behind a cached app.js.
-const indexHtml = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8').replaceAll('__BUILD__', encodeURIComponent(build === 'dev' ? String(version.startedAt) : build));
+const buildTag = encodeURIComponent(build === 'dev' ? String(version.startedAt) : build);
+const indexHtml = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8').replaceAll('__BUILD__', buildTag);
+const gadgetHtml = fs.readFileSync(path.join(__dirname, 'public', 'gadget.html'), 'utf8').replaceAll('__BUILD__', buildTag);
 const capabilities = () => ({
   authEnabled: auth.enabled,
   writesEnabled: auth.writesEnabled && configStore.writable,
@@ -241,7 +250,9 @@ const aiRoute = (handler) => async (req, res) => {
     res.status(error.status || 500).json({ ok: false, error: error.message });
   }
 };
-app.get('/api/admin/ai/usage', aiRoute((req) => codexbar.snapshot({ fresh: req.query.fresh === '1' })));
+app.get('/api/admin/ai/usage', aiRoute(async (req) => ({ ...(await codexbar.snapshot({ fresh: req.query.fresh === '1' })), lastEventId: aiMonitor.lastEventId })));
+app.get('/api/admin/ai/history', aiRoute((req) => aiMonitor.history({ hours: req.query.hours })));
+app.get('/api/admin/ai/events', aiRoute((req) => aiMonitor.events({ after: req.query.after, limit: req.query.limit })));
 app.get('/api/admin/ai/providers', aiRoute(async (req) => ({ version: codexbar.version, providers: await codexbar.providers({ fresh: req.query.fresh === '1' }) })));
 app.post('/api/admin/ai/providers/:id/enabled', aiRoute((req) => codexbar.setEnabled(req.params.id, Boolean(req.body?.enabled))));
 app.post('/api/admin/ai/providers/:id/source', aiRoute((req) => codexbar.setSource(req.params.id, String(req.body?.source || 'auto'))));
@@ -285,6 +296,10 @@ app.use(proxy);
 
 const sendIndex = (_req, res) => res.type('html').send(indexHtml);
 app.get(['/', '/index.html', '/index'], sendIndex);
+// Stand-alone AI usage gadget: a small page meant to live in its own window (or be installed as an app).
+app.get(['/gadget', '/gadget.html'], (_req, res) => res.type('html').send(gadgetHtml));
+// The service worker only exists to show notifications and focus the dashboard on click; it never caches.
+app.get('/sw.js', (_req, res) => res.type('application/javascript').set('Service-Worker-Allowed', '/').sendFile(path.join(__dirname, 'public', 'sw.js')));
 
 app.use(express.static(path.join(__dirname, 'public'), {
   index: false,
@@ -313,3 +328,11 @@ server.on('upgrade', (req, socket, head) => {
   }
   return proxy.upgrade(req, socket, head);
 });
+
+// Flush the AI history on shutdown (docker stop sends SIGTERM).
+for (const signal of ['SIGTERM', 'SIGINT']) {
+  process.once(signal, () => {
+    aiMonitor.stop().catch(() => {}).finally(() => process.exit(0));
+    setTimeout(() => process.exit(0), 3000).unref();
+  });
+}

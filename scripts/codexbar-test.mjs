@@ -54,7 +54,7 @@ if (args[0] === 'usage') {
       if (account && account.token.includes('bad')) { out.push({ provider: id, account: account.label, source: 'web', error: { kind: 'provider', code: 1, message: 'Unauthorized: sessionKey=sk-ant-sid01-SECRET rejected' } }); continue; }
       out.push({ provider: id, account: account ? account.label : undefined, source: 'web', status: { indicator: 'none', description: 'Operational' },
         usage: { primary: { usedPercent: 42, windowMinutes: 300, resetsAt: '2030-01-01T00:00:00Z' }, secondary: { usedPercent: 91, windowMinutes: 10080, resetsAt: '2030-01-03T00:00:00Z' }, tertiary: null,
-          updatedAt: '2030-01-01T00:00:00Z', identity: { accountEmail: 'me@example.com', loginMethod: 'Max 5x' }, rawSecret: 'sk-ant-sid01-SHOULD-NOT-LEAK' },
+          updatedAt: '2030-01-01T00:00:00Z', identity: cfgPath.includes('/accounts/') ? { loginMethod: 'Pro' } : { accountEmail: 'me@example.com', loginMethod: 'Max 5x' }, rawSecret: 'sk-ant-sid01-SHOULD-NOT-LEAK' },
         pace: { primary: { summary: 'On track' } } });
     }
   }
@@ -122,7 +122,8 @@ assert.deepEqual(claudeRows.map((e) => e.account), ['Personal', 'Work']);
 assert.equal(claudeRows[0].windows.length, 2);
 assert.equal(claudeRows[0].windows[1].usedPercent, 91);
 assert.equal(claudeRows[0].plan, 'Max 5x');
-assert.equal(claudeRows[0].pace.primary, 'On track');
+assert.equal(claudeRows[0].windows[0].pace.summary, 'On track');
+assert.equal(claudeRows[0].email, 'me@example.com');
 assert.match(claudeRows[1].error, /Unauthorized/);
 assert.ok(!JSON.stringify(usage).includes('SECRET') && !JSON.stringify(usage).includes('SHOULD-NOT-LEAK'), 'usage must not leak secrets');
 assert.equal(usage.providers.filter((e) => e.provider === 'codex').length, 1);
@@ -158,8 +159,9 @@ if (args[0] === 'auth' && args[1] === 'login') {
   process.stdin.on('data', (d) => {
     const code = String(d).trim();
     process.stdout.write('\\r\\nSigning in…\\r\\n');
-    if (code !== 'good#state') { process.stdout.write("Couldn't log in: That code wasn't accepted.\\r\\n"); process.exit(1); }
+    if (!code.startsWith('good#')) { process.stdout.write("Couldn't log in: That code wasn't accepted.\\r\\n"); process.exit(1); }
     fs.mkdirSync(path.join(process.env.HOME, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(process.env.HOME, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: 'u-1', emailAddress: code.slice(5) + '@example.com', organizationName: 'Org ' + code.slice(5) } }));
     fs.writeFileSync(path.join(process.env.HOME, '.claude', '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'sk-ant-oat01-SECRET', refreshToken: 'sk-ant-ort01-SECRET', expiresAt: Date.now() + 3600e3 } }));
     process.stdout.write('Login successful.\\r\\n'); process.exit(0);
   });
@@ -173,7 +175,8 @@ await writeFile(fakeCodex, `#!/usr/bin/env node
 const fs = require('fs'); const path = require('path');
 if (process.argv[2] === 'login') {
   console.log('1. Open this link in your browser and sign in to your account\\n   https://auth.openai.com/codex/device\\n\\n2. Enter this one-time code (expires in 15 minutes)\\n   F4B7-8VPSY\\n');
-  setTimeout(() => { fs.mkdirSync(process.env.CODEX_HOME, { recursive: true }); fs.writeFileSync(path.join(process.env.CODEX_HOME, 'auth.json'), '{"tokens":{"access_token":"x"}}'); process.exit(0); }, 300);
+  const claims = Buffer.from(JSON.stringify({ email: 'Codex@Example.com', 'https://api.openai.com/auth': { chatgpt_plan_type: 'plus' } })).toString('base64url');
+  setTimeout(() => { fs.mkdirSync(process.env.CODEX_HOME, { recursive: true }); fs.writeFileSync(path.join(process.env.CODEX_HOME, 'auth.json'), JSON.stringify({ tokens: { access_token: 'x', id_token: 'h.' + claims + '.sig', refresh_token: 'SECRET-refresh' } })); process.exit(0); }, 300);
   return;
 }
 process.exit(0);
@@ -202,7 +205,7 @@ assert.equal((await cb2.loginAccounts()).length, 0, 'failed sign-in leaves no ac
 for (const label of ['Personal', 'Work']) {
   signin = await cb2.startOfficialLogin('claude', label);
   await until(() => cb2.loginState(signin.key).status === 'waiting_code');
-  cb2.submitLoginCode(signin.key, 'good#state');
+  cb2.submitLoginCode(signin.key, `good#${label.toLowerCase()}`);
   await until(() => cb2.loginState(signin.key).status === 'authorized');
 }
 let signed = await cb2.loginAccounts();
@@ -227,6 +230,22 @@ assert.deepEqual(claudeCards.map((e) => e.account).sort(), ['Personal', 'Work'])
 assert.ok(claudeCards.every((e) => e.loginAccountId && e.windows.length === 2));
 assert.equal(snap2.providers.filter((e) => e.provider === 'codex').length, 1);
 assert.ok(!JSON.stringify([snap2, catalog2]).includes('SECRET'), 'no tokens in API output');
+// Identity comes from the provider CLI's own files even when CodexBar's usage JSON has no email.
+assert.deepEqual(claudeCards.map((e) => [e.account, e.email, e.organization]).sort(), [['Personal', 'personal@example.com', 'Org personal'], ['Work', 'work@example.com', 'Org work']]);
+const codexCard = snap2.providers.find((e) => e.provider === 'codex' && e.loginAccountId);
+assert.equal(codexCard.email, 'codex@example.com');
+assert.equal(codexCard.account, 'codex@example.com', 'unnamed account is called by its email');
+assert.ok(claudeCards.every((e) => !e.duplicateOf));
+const remembered = (await cb2.loginAccounts()).find((a) => a.label === 'Personal');
+assert.equal(remembered.identity.email, 'personal@example.com', 'identity is remembered in account.json');
+// The same login twice (browser still signed in to the first account) is flagged.
+signin = await cb2.startOfficialLogin('claude', 'Again');
+await until(() => cb2.loginState(signin.key).status === 'waiting_code');
+cb2.submitLoginCode(signin.key, 'good#personal');
+await until(() => cb2.loginState(signin.key).status === 'authorized');
+const snapDup = await cb2.snapshot({ fresh: true });
+assert.equal(snapDup.providers.find((e) => e.account === 'Again').duplicateOf, 'Personal');
+await cb2.removeLoginAccount((await cb2.loginAccounts()).find((a) => a.label === 'Again').id);
 const calls2 = (await readFile(log, 'utf8')).trim().split('\n').map((line) => JSON.parse(line)).filter((c) => c.config?.includes('accounts'));
 assert.ok(calls2.length >= 3 && calls2.every((c) => c.home === path.dirname(c.config)), 'each account fetch uses its own home + config');
 
@@ -235,6 +254,42 @@ await cb2.removeLoginAccount(signed[1].id);
 signed = await cb2.loginAccounts();
 assert.deepEqual(signed.filter((a) => a.provider === 'claude').map((a) => a.label), ['Main']);
 await assert.rejects(cb2.removeLoginAccount('../../etc'), /not found/);
+
+// Everything CodexBar reports is mapped through an allow-list: rich fields survive, ids and secrets do not.
+const rich = cb._internals.entryView({
+  provider: 'codex', account: 'Main', source: 'oauth', version: '0.99.0',
+  status: { indicator: 'minor', description: 'Degraded', updatedAt: '2030-01-01T00:00:00Z', url: 'https://status.openai.com/' },
+  rateWindowLabels: { primary: '5h limit' },
+  usage: {
+    primary: { usedPercent: 80, windowMinutes: 300, resetsAt: '2030-01-01T05:00:00Z' },
+    secondary: { usedPercent: 10, windowMinutes: 10080, resetsAt: '2030-01-07T00:00:00Z', isSyntheticPlaceholder: false },
+    extraRateWindows: [{ id: 'opus', title: 'Opus weekly', window: { usedPercent: 33, windowMinutes: 10080, resetsAt: '2030-01-07T00:00:00Z' }, usageKnown: true }],
+    providerCost: { used: 3.5, limit: 50, currencyCode: 'EUR', period: 'Monthly', updatedAt: '2030-01-01T00:00:00Z' },
+    details: [{ title: 'Limit Reset Credits', rows: [{ label: 'Available', value: '2 available', progress: { used: 1, total: 4 }, severity: 'warning' }], chart: { kind: 'bars', title: 'Daily', points: [{ label: 'Mon', value: 3 }] } }],
+    codexResetCredits: { availableCount: 2, updatedAt: '2030-01-01T00:00:00Z', credits: [{ id: 'codex-reset-credit-v1-SECRETID', reset_type: 'weekly', status: 'available', granted_at: '2030-01-01T00:00:00Z', expires_at: '2030-01-09T00:00:00Z', title: 'Weekly reset' }] },
+    identity: { accountEmail: 'Main@Example.com', accountOrganization: 'Acme', loginMethod: 'pro', accountID: 'acct-SECRETID' },
+    subscriptionRenewsAt: '2030-02-01T00:00:00Z', updatedAt: '2030-01-01T00:00:00Z', dataConfidence: 'exact',
+  },
+  pace: { primary: { stage: 'ahead', deltaPercent: 30, expectedUsedPercent: 50, willLastToReset: false, etaSeconds: 3600, summary: '30% in deficit' } },
+  credits: { remaining: 112.4, events: [{ id: 'evt-SECRETID', date: '2030-01-01T00:00:00Z', service: 'CLI', creditsUsed: 5 }], updatedAt: '2030-01-01T00:00:00Z' },
+  resetCredits: { available: 2, nextExpiresAt: '2030-01-09T00:00:00Z' },
+  openaiDashboard: { signedInEmail: 'main@example.com', accountID: 'acct-SECRETID', codeReviewRemainingPercent: 70, creditsPurchaseURL: 'javascript:alert(1)', dailyBreakdown: [{ day: '2030-01-01', totalCreditsUsed: 5, services: [{ service: 'CLI', creditsUsed: 5 }] }], creditEvents: [], updatedAt: '2030-01-01T00:00:00Z' },
+});
+assert.deepEqual(rich.windows.map((w) => [w.id, w.label, w.usedPercent]), [['primary', '5h limit', 80], ['secondary', null, 10], ['x-opus', 'Opus weekly', 33]]);
+assert.equal(rich.windows[0].pace.willLastToReset, false);
+assert.equal(rich.windows[0].pace.etaSeconds, 3600);
+assert.deepEqual([rich.email, rich.organization, rich.plan, rich.confidence], ['main@example.com', 'Acme', 'pro', 'exact']);
+assert.equal(rich.resetCredits.available, 2);
+assert.equal(rich.resetCredits.list[0].expiresAt, '2030-01-09T00:00:00Z');
+assert.equal(rich.cost.currency, 'EUR');
+assert.equal(rich.details[0].rows[0].severity, 'warning');
+assert.equal(rich.details[0].chart.points.length, 1);
+assert.equal(rich.openai.codeReviewRemainingPercent, 70);
+assert.equal(rich.openai.purchaseUrl, null, 'only https links pass');
+assert.equal(rich.status.url, 'https://status.openai.com/');
+assert.equal(rich.manageUrl, 'https://chatgpt.com/codex/settings/usage');
+assert.equal(rich.credits.events.length, 1);
+assert.ok(!JSON.stringify(rich).includes('SECRETID'), 'account and credit ids never leave the server');
 
 // Error text is scrubbed of anything token-shaped.
 assert.equal(cb._internals.cleanError('bad sessionKey=sk-ant-sid01-XYZ; token=abc'), 'bad sessionKey=…; token=…');

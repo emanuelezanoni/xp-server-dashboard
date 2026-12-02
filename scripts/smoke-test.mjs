@@ -120,10 +120,22 @@ try {
   const indexHtml = await index.text();
   await expect(index.ok && indexHtml.includes('/app.js?v=abc1234def56') && !indexHtml.includes('__BUILD__'), 'index should carry build-busted asset URLs');
   await expect((index.headers.get('cache-control') || '').includes('no-store'), 'index must not be cached');
-  for (const asset of ['/favicon.svg', '/favicon.ico', '/favicon-32.png', '/apple-touch-icon.png', '/manifest.webmanifest', '/assets/bliss.svg', '/styles.css', '/app.js']) {
+  for (const asset of ['/favicon.svg', '/favicon.ico', '/favicon-32.png', '/apple-touch-icon.png', '/manifest.webmanifest', '/assets/bliss.svg', '/styles.css', '/app.js', '/ai.js', '/ai-core.js', '/gadget.js', '/gadget.webmanifest', '/assets/ai-usage-192.png', '/assets/ai-usage-512.png']) {
     const response = await fetch(`${base}${asset}`, { headers: { authorization: authHeader } });
     await expect(response.ok, `missing asset ${asset}`);
   }
+
+  const gadget = await fetch(`${base}/gadget`, { headers: { authorization: authHeader } });
+  const gadgetHtml = await gadget.text();
+  await expect(gadget.ok && gadgetHtml.includes('/gadget.js?v=abc1234def56') && !gadgetHtml.includes('__BUILD__'), 'gadget page should carry build-busted asset URLs');
+  await expect((await fetch(`${base}/gadget`)).status === 401, 'gadget page is behind auth');
+  const worker = await fetch(`${base}/sw.js`, { headers: { authorization: authHeader } });
+  await expect(worker.ok && worker.headers.get('content-type').includes('javascript') && !(await worker.text()).includes('caches.'), 'service worker should be served and never cache');
+  const aiHistory = await api('/api/admin/ai/history?hours=24');
+  await expect(Array.isArray(aiHistory.series), 'AI history endpoint should answer');
+  const aiEvents = await api('/api/admin/ai/events?after=0');
+  await expect(Array.isArray(aiEvents.events) && Number.isFinite(aiEvents.lastEventId), 'AI events endpoint should answer');
+  await expect((await fetch(`${base}/api/admin/ai/events`)).status === 401, 'AI events are admin-only');
 
   await writeFile(path.join(tmp, 'icons-seed.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
   const { mkdir, copyFile } = await import('node:fs/promises');
