@@ -185,15 +185,22 @@ function arranged(services) {
   return sortMode() === 'name' ? [...services].sort((a, b) => byName(a.name, b.name)) : services;
 }
 
-function arrangedGroups(services) {
+const statusRank = { down: 0, warn: 1, local: 2, unknown: 3, up: 4 };
+const rankOf = (service) => statusRank[statusOf(service.id).level] ?? 3;
+
+// `presorted`: the list is already in display order (visibleServices), keep it as is inside each group.
+function arrangedGroups(services, presorted = false) {
   const groups = new Map();
-  for (const service of arranged(services)) {
+  for (const service of presorted ? services : arranged(services)) {
     const key = service.category || 'Services';
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(service);
   }
-  const list = [...groups];
-  return sortMode() === 'name' ? list.sort((a, b) => byName(a[0], b[0])) : list;
+  let list = [...groups];
+  if (sortMode() === 'name') list.sort((a, b) => byName(a[0], b[0]));
+  // Problems first + groups: groups with trouble float up (worst first), services inside are already ranked.
+  if (presorted && prefs.downFirst) list = list.map((g, i) => [g, i, Math.min(...g[1].map(rankOf))]).sort((a, b) => (a[2] - b[2]) || a[1] - b[1]).map(([g]) => g);
+  return list;
 }
 
 function visibleServices() {
@@ -206,10 +213,7 @@ function visibleServices() {
       return terms.every((term) => hay.includes(term));
     });
   }
-  if (prefs.downFirst) {
-    const rank = { down: 0, warn: 1, unknown: 2, up: 3 };
-    list = list.map((service, i) => [service, i]).sort((a, b) => (rank[statusOf(a[0].id).level] - rank[statusOf(b[0].id).level]) || a[1] - b[1]).map(([service]) => service);
-  }
+  if (prefs.downFirst) list = list.map((service, i) => [service, i]).sort((a, b) => (rankOf(a[0]) - rankOf(b[0])) || a[1] - b[1]).map(([service]) => service);
   return list;
 }
 
@@ -229,7 +233,7 @@ function tileHtml(service) {
         <span class="tile-status" title="${attr(statusTitle(service.id))}"><i class="dot ${attr(level)}"></i><span>${escapeHtml(statusLabel(service.id))}</span></span>
       </span>
       ${service.proxy ? '<span class="tile-badge" title="Served under the dashboard URL">proxied</span>' : ''}
-      ${service.local ? '<span class="local-badge" title="Runs on this device, not on the server">💻</span>' : ''}
+      ${service.local ? '<img class="local-badge" src="/assets/this-device.svg" alt="" title="Runs on this device, not on the server" />' : ''}
       <span class="tile-gear" data-edit="${attr(service.id)}" role="button" tabindex="-1" title="Settings (or right-click the tile)" aria-label="Settings for ${attr(service.name)}">⚙️</span>
     </a>`;
 }
@@ -262,8 +266,8 @@ function renderServices() {
       : '<div class="empty-state"><span class="empty-icon">📭</span><strong>No shortcuts here.</strong><span>Add one from the Service Manager, or adopt one from Server Apps.</span></div>';
   } else if (prefs.view === 'details') {
     el.grid.innerHTML = detailsHtml(list);
-  } else if (prefs.group && state.category === 'All' && !state.query && !prefs.downFirst) {
-    el.grid.innerHTML = arrangedGroups(list).map(([name, items]) => `
+  } else if (prefs.group && state.category === 'All' && !state.query) {
+    el.grid.innerHTML = arrangedGroups(list, true).map(([name, items]) => `
       <section class="group">
         <h2 class="group-title"><span>${escapeHtml(name)}</span><small>${items.length}</small></h2>
         <div class="tiles">${items.map(tileHtml).join('')}</div>
@@ -405,7 +409,7 @@ async function loadStatus() {
   probeLocalServices();
 }
 
-// Local services (💻) run on this device, so the browser checks them itself. no-cors: any answer, even opaque,
+// Local services (this-device badge) run on this device, so the browser checks them itself. no-cors: any answer, even opaque,
 // means something is listening; a network error means nothing answered or the browser refused the request
 // (mixed content, local-network permission). Neither case is shown as red.
 let localProbing = false;
