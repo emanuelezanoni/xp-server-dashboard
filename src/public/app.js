@@ -365,6 +365,7 @@ async function loadConfig() {
   state.writesEnabled = Boolean(config.writesEnabled);
   state.dockerEnabled = Boolean(config.dockerEnabled);
   state.hostScanEnabled = Boolean(config.hostScanEnabled);
+  state.aiEnabled = Boolean(config.aiUsageEnabled);
   const theme = config.theme || {};
   el.title.textContent = config.title;
   document.body.dataset.wallpaper = prefs.wallpaper || theme.wallpaper || 'bliss';
@@ -380,6 +381,7 @@ async function loadConfig() {
   $('#aboutVersion').textContent = `Version ${config.version || '?'} · build ${config.build || 'dev'} · running since ${config.startedAt ? new Date(config.startedAt).toLocaleString() : '?'}`;
   $$('[data-docker]').forEach((node) => { node.hidden = !state.dockerEnabled && !state.hostScanEnabled; });
   $$('[data-admin]').forEach((node) => { node.disabled = !state.writesEnabled; });
+  $$('[data-ai]').forEach((node) => { node.hidden = !state.aiEnabled; });
   if (theme.clippy === false) prefs.clippy = false;
   el.clippy.hidden = !prefs.clippy;
   $('#categoryList').innerHTML = [...new Set(state.services.map((s) => s.category || 'Services'))].map((c) => `<option value="${attr(c)}"></option>`).join('');
@@ -724,6 +726,7 @@ const commands = {
   },
   'open-manager': () => openManager(),
   'open-docker': () => openDocker(),
+  'open-ai': () => openAi(),
   'open-about': () => openWindow('about'),
   shortcuts: () => openWindow('about'),
   'view-tiles': () => setView('tiles'),
@@ -817,6 +820,7 @@ document.addEventListener('keydown', (event) => {
   if (key === 'r') commands['refresh-status']();
   else if (key === 'm') openManager();
   else if (key === 'd' && (state.dockerEnabled || state.hostScanEnabled)) openDocker();
+  else if (key === 'u' && state.aiEnabled) openAi();
   else if (key === '1') setView('tiles');
   else if (key === '2') setView('icons');
   else if (key === '3') setView('details');
@@ -1395,6 +1399,321 @@ function tick() {
   el.clock.title = new Intl.DateTimeFormat(undefined, { dateStyle: 'full' }).format(now);
   if (state.statusCheckedAt) el.lastCheck.textContent = `Last check: ${timeAgo(state.statusCheckedAt)}`;
 }
+
+/* ---------------------------------------------------------------- AI usage (CodexBar) */
+
+// Help for the credentials people actually paste. Everything else comes from the CLI's own provider metadata.
+const AI_HELP = {
+  claude: 'Claude subscription: sign in at claude.ai, open DevTools → Application → Cookies → https://claude.ai and copy the value of <code>sessionKey</code> (starts with <code>sk-ant-sid</code>). One account per subscription; use a private window for the second one so the first session stays valid. An OAuth token (<code>sk-ant-oat…</code>) from a Claude Code login also works.',
+  codex: 'Codex/ChatGPT: paste the <code>Cookie</code> request header of a chatgpt.com request (DevTools → Network → any request → Request headers → Cookie).',
+  cursor: 'Cursor: paste the <code>Cookie</code> request header of a cursor.com request.',
+};
+const ai = { tab: 'usage', usage: null, providers: null, selected: null, filter: '', login: null, busy: false, timer: null };
+
+async function openAi() {
+  if (!state.aiEnabled) return;
+  openWindow('ai');
+  aiTab(ai.tab);
+  if (!ai.usage) $('#aiUsage').innerHTML = '<div class="ai-empty">Asking CodexBar… (the first fetch can take a few seconds)</div>';
+  await Promise.all([loadAiUsage(), loadAiProviders()]);
+}
+
+function aiTab(name) {
+  ai.tab = name;
+  $$('[data-ai-tab]').forEach((tab) => tab.classList.toggle('active', tab.dataset.aiTab === name));
+  $$('[data-ai-page]').forEach((page) => { page.hidden = page.dataset.aiPage !== name; });
+}
+
+function aiSetStatus(text, error = false) {
+  const node = $('#aiStatus');
+  node.textContent = text;
+  node.classList.toggle('error', error);
+}
+
+async function loadAiUsage(fresh = false) {
+  try {
+    if (fresh) aiSetStatus('Refreshing…');
+    ai.usage = await api(`/api/admin/ai/usage${fresh ? '?fresh=1' : ''}`);
+    renderAiUsage();
+    if (ai.usage.refreshing) setTimeout(() => loadAiUsage(), 4000);
+  } catch (error) {
+    aiSetStatus(error.message, true);
+  }
+}
+
+async function loadAiProviders(fresh = false) {
+  try {
+    const data = await api(`/api/admin/ai/providers${fresh ? '?fresh=1' : ''}`);
+    ai.providers = data.providers || [];
+    $('#aiVersion').textContent = data.version ? `CodexBar ${data.version}` : '';
+    if (!ai.selected) ai.selected = ai.providers.find((p) => p.enabled)?.id || 'claude';
+    renderAiProviders();
+  } catch (error) {
+    $('#aiProviderDetail').innerHTML = `<div class="ai-empty error">⚠️ ${escapeHtml(error.message)}</div>`;
+  }
+}
+
+function until(iso) {
+  if (!iso) return '';
+  const ms = Date.parse(iso) - Date.now();
+  if (!Number.isFinite(ms)) return '';
+  if (ms <= 0) return 'resetting now';
+  const m = Math.round(ms / 60000);
+  if (m < 60) return `resets in ${m} min`;
+  const h = Math.floor(m / 60);
+  if (h < 48) return `resets in ${h} h ${m % 60} min`;
+  return `resets ${new Date(iso).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}`;
+}
+
+function windowName(win) {
+  if (win.label) return win.label;
+  const minutes = win.windowMinutes;
+  if (minutes === 300) return 'Session (5 h)';
+  if (minutes === 10080) return 'Weekly';
+  if (minutes && minutes % 1440 === 0) return `${minutes / 1440}-day`;
+  if (minutes && minutes % 60 === 0) return `${minutes / 60}-hour`;
+  return { primary: 'Session', secondary: 'Weekly', tertiary: 'Extra' }[win.slot] || 'Limit';
+}
+
+// XP progress bar: green blocks, amber from 75 %, red from 90 %.
+function xpMeter(percent) {
+  const value = Math.max(0, Math.min(100, Number(percent) || 0));
+  const level = value >= 90 ? 'high' : value >= 75 ? 'mid' : 'low';
+  return `<span class="xp-meter ${level}" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(value)}"><span style="width:${value}%"></span></span>`;
+}
+
+function aiCard(entry) {
+  const who = [entry.account, entry.plan, entry.email].filter(Boolean);
+  const head = `<legend><img class="inline-icon" src="/icons/${attr(AI_ICON[entry.provider] || entry.provider)}" alt="" onerror="this.remove()" /> ${escapeHtml(entry.name)}${who.length ? ` <small>· ${escapeHtml(who.join(' · '))}</small>` : ''}</legend>`;
+  if (entry.error) {
+    return `<fieldset class="ai-card error">${head}<div class="ai-error">⚠️ ${escapeHtml(entry.error)}</div>
+      <button type="button" class="xp-button small" data-ai-fix="${attr(entry.provider)}">Fix sign-in…</button></fieldset>`;
+  }
+  const rows = entry.windows.map((win) => `
+    <div class="ai-row" title="${attr(entry.pace?.[win.slot] || '')}">
+      <span class="ai-row-name">${escapeHtml(windowName(win))}</span>
+      ${xpMeter(win.usedPercent)}
+      <span class="ai-row-value"><b>${win.usedPercent != null ? `${Math.round(win.usedPercent)}%` : '—'}</b> used${win.resetsAt ? ` · ${escapeHtml(until(win.resetsAt))}` : win.resetDescription ? ` · ${escapeHtml(win.resetDescription)}` : ''}</span>
+    </div>`).join('');
+  const money = [];
+  if (entry.credits) money.push(`Credits left: <b>${escapeHtml(entry.credits.remaining.toFixed(2))}</b>`);
+  if (entry.cost?.limit) money.push(`Spend: <b>${escapeHtml(entry.cost.used ?? 0)}</b> / ${escapeHtml(entry.cost.limit)} ${escapeHtml(entry.cost.currency)}`);
+  else if (entry.cost?.balance != null) money.push(`Balance: <b>${escapeHtml(entry.cost.balance)}</b> ${escapeHtml(entry.cost.currency)}`);
+  if (entry.subscriptionRenewsAt) money.push(`Renews ${escapeHtml(new Date(entry.subscriptionRenewsAt).toLocaleDateString())}`);
+  const details = entry.details.flatMap((section) => section.rows).slice(0, 6)
+    .map((row) => `<span>${escapeHtml(row.label)}: <b>${escapeHtml(row.value)}</b>${row.secondary ? ` <small>${escapeHtml(row.secondary)}</small>` : ''}</span>`);
+  const outage = entry.status?.indicator && entry.status.indicator !== 'none' ? `<div class="ai-outage">🚧 ${escapeHtml(entry.status.description || 'Provider incident')}</div>` : '';
+  return `<fieldset class="ai-card">${head}${outage}${rows || '<div class="hint">No quota windows reported.</div>'}
+    ${money.length || details.length ? `<div class="ai-extra">${[...money, ...details].join('<span class="sep">|</span>')}</div>` : ''}</fieldset>`;
+}
+const AI_ICON = { claude: 'claude-ai', claudeplatform: 'claude-ai', codex: 'openai', openai: 'openai', copilot: 'github-copilot', gemini: 'google-gemini', cursor: 'cursor', openrouter: 'openrouter', mistral: 'mistral-ai', perplexity: 'perplexity', ollama: 'ollama', grok: 'grok', xai: 'grok', deepseek: 'deepseek' };
+
+function renderAiUsage() {
+  const data = ai.usage || {};
+  const list = data.providers || [];
+  const box = $('#aiUsage');
+  if (!data.enabledCount) {
+    box.innerHTML = `<div class="ai-empty"><strong>No AI subscriptions connected yet.</strong><span>Open the Accounts tab, pick a provider and sign in. Your credentials stay on this server, in CodexBar's own config file.</span>
+      <button type="button" class="xp-button" data-ai-goto="accounts">Connect an account…</button></div>`;
+  } else if (!list.length) {
+    box.innerHTML = `<div class="ai-empty error">⚠️ ${escapeHtml(data.error || 'CodexBar returned nothing.')}</div>`;
+  } else {
+    box.innerHTML = list.map(aiCard).join('');
+  }
+  const errors = list.filter((entry) => entry.error).length;
+  aiSetStatus(`${list.length} account${list.length === 1 ? '' : 's'}${errors ? ` · ${errors} with errors` : ''} · updated ${data.updatedAt ? timeAgo(Date.parse(data.updatedAt)) : 'never'}${data.refreshing ? ' · refreshing…' : ''}`, Boolean(errors && errors === list.length));
+}
+
+function renderAiProviders() {
+  const q = ai.filter.trim().toLowerCase();
+  const list = (ai.providers || []).filter((p) => !q || `${p.name} ${p.id}`.toLowerCase().includes(q))
+    .sort((a, b) => (Number(b.enabled) - Number(a.enabled)) || a.name.localeCompare(b.name));
+  $('#aiProviderList').innerHTML = list.map((p) => {
+    const connected = p.accounts.length || p.hasApiKey || p.hasCookie;
+    return `<button type="button" class="ai-provider ${p.id === ai.selected ? 'selected' : ''}" data-ai-provider="${attr(p.id)}" role="option">
+      <span class="ai-check ${p.enabled ? 'on' : ''}" aria-hidden="true">${p.enabled ? '✔' : ''}</span>
+      <span>${escapeHtml(p.name)}</span>${connected ? '<small title="Credentials stored">🔑</small>' : ''}</button>`;
+  }).join('') || '<div class="hint">No match.</div>';
+  renderAiDetail();
+}
+
+function aiSecretForm(kind, title, placeholder, stored) {
+  return `<fieldset><legend>${escapeHtml(title)}</legend>
+    <div class="ai-inline"><input class="xp-input" type="password" autocomplete="off" spellcheck="false" data-ai-input="${kind}" placeholder="${attr(stored ? 'Stored · paste a new value to replace it' : placeholder)}" />
+    <button type="button" class="xp-button" data-ai-save="${kind}">Save</button>
+    ${stored ? `<button type="button" class="xp-button danger" data-ai-clear="${kind === 'api-key' ? 'apiKey' : 'cookie'}">Remove</button>` : ''}</div>
+    <div class="hint">${stored ? '✔ A value is stored. It is never shown again.' : 'Not set.'}</div></fieldset>`;
+}
+
+function renderAiDetail() {
+  const p = (ai.providers || []).find((item) => item.id === ai.selected);
+  const pane = $('#aiProviderDetail');
+  if (!p) { pane.innerHTML = '<div class="ai-empty">Pick a provider on the left.</div>'; return; }
+  const parts = [];
+  parts.push(`<div class="ai-detail-head"><img class="ai-detail-icon" src="/icons/${attr(AI_ICON[p.id] || p.id)}" alt="" onerror="this.remove()" /><div><h3>${escapeHtml(p.name)}</h3>
+    <label class="checkbox"><input type="checkbox" data-ai-enable ${p.enabled ? 'checked' : ''} /> Show this provider in AI Usage</label></div></div>`);
+  if (AI_HELP[p.id]) parts.push(`<div class="ai-help">💡 ${AI_HELP[p.id]}</div>`);
+  if (p.supportsAccounts) {
+    const rows = p.accounts.map((account) => `<tr><td>${escapeHtml(account.label)}${account.active ? ' <small>(active)</small>' : ''}</td><td>${account.addedAt ? escapeHtml(new Date(account.addedAt * 1000).toLocaleDateString()) : ''}</td>
+      <td class="ai-actions"><button type="button" class="xp-button small" data-ai-replace="${attr(account.id)}">Replace credential…</button> <button type="button" class="xp-button small danger" data-ai-remove="${attr(account.id)}">Remove</button></td></tr>`).join('');
+    parts.push(`<fieldset><legend>${escapeHtml(p.accountsTitle || 'Accounts')}</legend>
+      ${rows ? `<table class="ai-accounts-table"><tbody>${rows}</tbody></table>` : '<div class="hint">No accounts yet.</div>'}
+      <div class="ai-inline"><input class="xp-input ai-label" data-ai-account-label placeholder="Name (e.g. Personal)" maxlength="80" />
+      <input class="xp-input" type="password" autocomplete="off" spellcheck="false" data-ai-account-token placeholder="Credential" />
+      <button type="button" class="xp-button primary" data-ai-add-account>Add account</button></div>
+      ${p.accountsHint ? `<div class="hint">${escapeHtml(p.accountsHint)}</div>` : ''}</fieldset>`);
+  }
+  if (p.deviceLogin) {
+    const login = ai.login?.provider === p.id ? ai.login : null;
+    parts.push(`<fieldset><legend>Sign in</legend>${login ? aiLoginBox(login) : `<div class="ai-inline"><button type="button" class="xp-button primary" data-ai-device>Sign in with a device code…</button></div>
+      <div class="hint">CodexBar asks ${escapeHtml(p.name)} for a one-time code; you approve it on any device.</div>`}</fieldset>`);
+  }
+  if (p.stdinLogin) parts.push(aiSecretForm('login', 'Validated sign-in (Cookie header)', 'Cookie header with sessionKey', false));
+  if (p.supportsCookie && !p.stdinLogin) parts.push(aiSecretForm('cookie', 'Cookie header', 'name=value; other=value', p.hasCookie));
+  if (p.supportsApiKey) parts.push(aiSecretForm('api-key', p.id === 'claude' ? 'Admin API key (organisation spend, optional)' : 'API key', 'Paste the key', p.hasApiKey));
+  const sources = ['auto', ...p.sourceModes.filter((mode) => mode !== 'auto')];
+  if (sources.length > 2) {
+    parts.push(`<fieldset><legend>Advanced</legend><label class="ai-inline">Data source
+      <select class="xp-input" data-ai-source>${sources.map((mode) => `<option value="${attr(mode)}" ${mode === p.source ? 'selected' : ''}>${escapeHtml(mode)}</option>`).join('')}</select></label>
+      <div class="hint">Auto lets CodexBar pick. Force one only if Auto keeps failing.</div></fieldset>`);
+  }
+  if (!p.supportsAccounts && !p.supportsApiKey && !p.supportsCookie && !p.deviceLogin) {
+    parts.push(`<div class="hint">CodexBar reads ${escapeHtml(p.name)} from a local app or CLI login, which this server cannot do from the browser.${p.environmentVariables.length ? ` Environment: ${escapeHtml(p.environmentVariables.join(', '))}.` : ''}</div>`);
+  }
+  parts.push('<div class="ai-inline ai-test"><button type="button" class="xp-button" data-ai-test>Test now</button><span id="aiTestResult" class="hint"></span></div>');
+  pane.innerHTML = parts.join('');
+}
+
+function aiLoginBox(login) {
+  if (login.status === 'authorized') return '<div class="ai-ok">✔ Signed in. Usage will show up on the next refresh.</div>';
+  if (login.status === 'failed') return `<div class="ai-error">⚠️ ${escapeHtml(login.error || 'Sign-in failed')}</div><button type="button" class="xp-button" data-ai-device>Try again</button>`;
+  if (!login.userCode) return '<div class="hint">Asking for a code…</div>';
+  return `<div class="ai-device"><span>Open <a href="${attr(login.verificationURI)}" target="_blank" rel="noreferrer">${escapeHtml(login.verificationURI)}</a> and enter</span>
+    <code class="ai-code">${escapeHtml(login.userCode)}</code><span class="hint">Waiting for approval…</span>
+    <button type="button" class="xp-button small" data-ai-cancel>Cancel</button></div>`;
+}
+
+async function aiDo(label, fn) {
+  if (ai.busy) return;
+  ai.busy = true;
+  win('ai').classList.add('saving');
+  aiSetStatus(`${label}…`);
+  try {
+    await fn();
+    await loadAiProviders();
+    aiSetStatus(`${label}: done`);
+    loadAiUsage(true);
+  } catch (error) {
+    aiSetStatus(`${label}: ${error.message}`, true);
+  } finally {
+    ai.busy = false;
+    win('ai').classList.remove('saving');
+  }
+}
+
+const aiPost = (path, body, method = 'POST') => api(`/api/admin/ai/providers/${encodeURIComponent(ai.selected)}${path}`, { method, body: JSON.stringify(body || {}) });
+
+async function aiPollLogin() {
+  clearTimeout(ai.timer);
+  if (!ai.login?.key) return;
+  try {
+    const progress = await api(`/api/admin/ai/login/${encodeURIComponent(ai.login.key)}`);
+    ai.login = { ...ai.login, ...progress };
+  } catch (error) {
+    ai.login = { ...ai.login, status: 'failed', error: error.message };
+  }
+  renderAiDetail();
+  if (ai.login.status === 'authorized') { loadAiProviders(); loadAiUsage(true); return; }
+  if (ai.login.status !== 'failed' && isOpen('ai')) ai.timer = setTimeout(aiPollLogin, 2500);
+}
+
+win('ai').addEventListener('click', (event) => {
+  const t = event.target;
+  const tab = t.closest('[data-ai-tab]');
+  if (tab) return aiTab(tab.dataset.aiTab);
+  const go = t.closest('[data-ai-goto]');
+  if (go) return aiTab(go.dataset.aiGoto);
+  const fix = t.closest('[data-ai-fix]');
+  if (fix) { ai.selected = fix.dataset.aiFix; aiTab('accounts'); return renderAiProviders(); }
+  const pick = t.closest('[data-ai-provider]');
+  if (pick) { ai.selected = pick.dataset.aiProvider; return renderAiProviders(); }
+  if (t.closest('#aiRefresh')) { loadAiProviders(true); return loadAiUsage(true); }
+  const pane = $('#aiProviderDetail');
+  if (t.closest('[data-ai-save]')) {
+    const kind = t.closest('[data-ai-save]').dataset.aiSave;
+    const input = $(`[data-ai-input="${kind}"]`, pane);
+    if (!input.value.trim()) return input.focus();
+    const value = input.value;
+    input.value = '';
+    return aiDo(kind === 'login' ? 'Signing in' : 'Saving', () => aiPost(kind === 'login' ? '/login' : `/${kind}`, { value }));
+  }
+  const clear = t.closest('[data-ai-clear]');
+  if (clear) return aiDo('Removing', () => aiPost('/clear', { which: clear.dataset.aiClear }));
+  if (t.closest('[data-ai-add-account]')) {
+    const label = $('[data-ai-account-label]', pane);
+    const token = $('[data-ai-account-token]', pane);
+    if (!token.value.trim()) return token.focus();
+    const body = { label: label.value, token: token.value };
+    token.value = '';
+    return aiDo('Adding account', () => aiPost('/accounts', body));
+  }
+  const replace = t.closest('[data-ai-replace]');
+  if (replace) {
+    const token = window.prompt('Paste the new credential for this account. It replaces the stored one.');
+    if (!token || !token.trim()) return undefined;
+    return aiDo('Replacing credential', () => aiPost(`/accounts/${encodeURIComponent(replace.dataset.aiReplace)}`, { token }, 'PUT'));
+  }
+  const remove = t.closest('[data-ai-remove]');
+  if (remove) {
+    if (!window.confirm('Remove this account and its stored credential?')) return undefined;
+    return aiDo('Removing account', () => aiPost(`/accounts/${encodeURIComponent(remove.dataset.aiRemove)}`, null, 'DELETE'));
+  }
+  if (t.closest('[data-ai-device]')) {
+    const provider = ai.selected;
+    ai.login = { provider, status: 'starting' };
+    renderAiDetail();
+    return aiPost('/login', {}).then(({ key }) => { ai.login = { provider, key, status: 'starting' }; ai.timer = setTimeout(aiPollLogin, 600); })
+      .catch((error) => { ai.login = { provider, status: 'failed', error: error.message }; renderAiDetail(); });
+  }
+  if (t.closest('[data-ai-cancel]')) {
+    if (ai.login?.key) api(`/api/admin/ai/login/${encodeURIComponent(ai.login.key)}`, { method: 'DELETE' }).catch(() => {});
+    ai.login = null;
+    clearTimeout(ai.timer);
+    return renderAiDetail();
+  }
+  if (t.closest('[data-ai-test]')) {
+    const out = $('#aiTestResult');
+    out.textContent = 'Fetching…';
+    const id = ai.selected;
+    return api('/api/admin/ai/usage?fresh=1').then((data) => {
+      ai.usage = data;
+      renderAiUsage();
+      const mine = (data.providers || []).filter((entry) => entry.provider === id);
+      if (!mine.length) out.textContent = 'Nothing came back: is the provider switched on and signed in?';
+      else out.innerHTML = mine.map((entry) => entry.error ? `⚠️ ${escapeHtml(entry.account || entry.name)}: ${escapeHtml(entry.error)}` : `✔ ${escapeHtml(entry.account || entry.email || entry.name)}: ${entry.windows.map((w) => `${escapeHtml(windowName(w))} ${Math.round(w.usedPercent ?? 0)}%`).join(', ') || 'connected'}`).join('<br>');
+    }).catch((error) => { out.textContent = `⚠️ ${error.message}`; });
+  }
+  return undefined;
+});
+
+win('ai').addEventListener('change', (event) => {
+  if (event.target.matches('[data-ai-enable]')) {
+    const enabled = event.target.checked;
+    aiDo(enabled ? 'Switching on' : 'Switching off', () => aiPost('/enabled', { enabled }));
+  } else if (event.target.matches('[data-ai-source]')) {
+    const source = event.target.value;
+    aiDo('Changing source', () => aiPost('/source', { source }));
+  }
+});
+win('ai').addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter' || !event.target.matches('input[type="password"]')) return;
+  event.preventDefault();
+  const form = event.target.closest('fieldset');
+  $('[data-ai-save], [data-ai-add-account]', form)?.click();
+});
+$('#aiProviderFilter').addEventListener('input', (event) => { ai.filter = event.target.value; renderAiProviders(); });
+setInterval(() => { if (state.aiEnabled && isOpen('ai') && ai.tab === 'usage' && !document.hidden) loadAiUsage(); }, 60000);
+setInterval(() => { if (ai.usage && isOpen('ai')) renderAiUsage(); }, 30000);
 
 /* ---------------------------------------------------------------- boot */
 

@@ -1,18 +1,18 @@
 {
   "name": "xp-server-dashboard",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "Local Windows XP-themed server dashboard and allowlisted reverse proxy launcher.",
   "type": "module",
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "check": "node --check src/server.js && node --check src/config-store.js && node --check src/auth.js && node --check src/proxy-router.js && node --check src/status.js && node --check src/docker.js && node --check src/hostscan.js && node --check src/icons.js && node --check src/public/app.js && node --check scripts/smoke-test.mjs && node --check scripts/config-fuzz.mjs && node --check scripts/static-validate.mjs && node --check scripts/unit-test.mjs",
+    "check": "node --check src/server.js && node --check src/config-store.js && node --check src/auth.js && node --check src/proxy-router.js && node --check src/status.js && node --check src/codexbar.js && node --check scripts/codexbar-test.mjs && node --check src/docker.js && node --check src/hostscan.js && node --check src/icons.js && node --check src/public/app.js && node --check scripts/smoke-test.mjs && node --check scripts/config-fuzz.mjs && node --check scripts/static-validate.mjs && node --check scripts/unit-test.mjs",
     "config:fuzz": "node scripts/config-fuzz.mjs",
     "static:validate": "node scripts/static-validate.mjs",
     "smoke": "node scripts/smoke-test.mjs",
     "test": "npm run check && npm run config:fuzz && npm run unit && npm run static:validate && npm run smoke",
-    "unit": "node scripts/unit-test.mjs"
+    "unit": "node scripts/unit-test.mjs && node scripts/codexbar-test.mjs"
   },
   "dependencies": {
     "express": "^4.18.3",

@@ -58,6 +58,32 @@ Apps installed on the host itself are invisible to Docker. The dashboard finds t
 | `HOST_SCAN` | `true` | `false` turns it off. |
 | `CADDYFILE` | | Path of a read-only mounted Caddyfile. Site blocks and their `reverse_proxy` upstreams map host ports and containers to their HTTPS subdomain. |
 
+## AI Usage (CodexBar)
+
+Tools → AI usage (or `U`) opens a Task Manager-style window with the limits of your AI subscriptions
+(session/weekly windows, reset countdowns, credits, provider incidents), one card per account. Two Claude
+subscriptions show up as two cards.
+
+All of it comes from the official [CodexBar](https://github.com/steipete/CodexBar) CLI, bundled in the image
+(static musl build, version and sha256 pinned in the `Dockerfile`). The dashboard never calls a provider itself:
+
+- **Usage:** `codexbar usage --json --status` (plus `--provider X --all-accounts` for providers with several
+  accounts), cached for `CODEXBAR_REFRESH_SECONDS` (default 300), last good numbers served while refreshing.
+- **Accounts tab:** built from `codexbar config providers --json`, so every provider CodexBar supports appears with
+  the login routes it declares: token accounts (several logins per provider), API key, Cookie header, device-code
+  sign-in (`codexbar config login`, e.g. Copilot), validated import (Claude Platform). Keys and cookies go to the CLI
+  through stdin, never argv. Token accounts are written to CodexBar's documented config schema (the CLI has no
+  command for them yet), privately and atomically.
+- **Where secrets live:** `config/codexbar/config.json` next to the catalog, mode 0600, owned by the container user.
+  No API ever returns a stored credential; the UI only learns "stored / not stored". Error text is scrubbed of
+  anything token-shaped. All AI endpoints are admin-only (`/api/admin/ai/*`).
+- **Upgrading CodexBar:** change `CODEXBAR_VERSION` and `CODEXBAR_SHA256` in the `Dockerfile` (the sha comes from
+  the release's `.tar.gz.sha256` asset), push, pull. New providers appear in the Accounts tab without UI changes.
+- `CODEXBAR=false` turns the feature off; `CODEXBAR_CONFIG` / `CODEXBAR_BIN` override paths.
+
+Claude subscriptions: paste the `sessionKey` cookie of claude.ai as an account credential (or an `sk-ant-oat…`
+OAuth token). claude.ai sits behind Cloudflare, which challenges datacenter/VPN IPs: a home server is fine.
+
 ## Keyboard
 
 `/` or `Ctrl+K` search · `Enter` open first match · `R` refresh status · `M` Service Manager · `D` Server Apps · `1`/`2`/`3` Tiles/Icons/Details · `Esc` close.

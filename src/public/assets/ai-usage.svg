@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" shape-rendering="crispEdges">
+  <!-- XP Task Manager "Performance" in 16px pixel art: blue-titled window, black graph, green usage trace. -->
+  <rect x="0" y="1" width="16" height="14" fill="#0a246a"/>
+  <rect x="1" y="2" width="14" height="2" fill="#2a6ce8"/>
+  <rect x="1" y="2" width="14" height="1" fill="#5d97f5"/>
+  <rect x="13" y="2" width="2" height="2" fill="#e2421f"/>
+  <rect x="1" y="4" width="14" height="10" fill="#ece9d8"/>
+  <rect x="2" y="5" width="12" height="8" fill="#000"/>
+  <rect x="2" y="7" width="12" height="1" fill="#0a4a2a"/>
+  <rect x="2" y="10" width="12" height="1" fill="#0a4a2a"/>
+  <rect x="5" y="5" width="1" height="8" fill="#0a4a2a"/>
+  <rect x="9" y="5" width="1" height="8" fill="#0a4a2a"/>
+  <rect x="2" y="11" width="2" height="1" fill="#28f028"/>
+  <rect x="4" y="10" width="1" height="1" fill="#28f028"/>
+  <rect x="5" y="8" width="1" height="2" fill="#28f028"/>
+  <rect x="6" y="9" width="2" height="1" fill="#28f028"/>
+  <rect x="8" y="7" width="1" height="2" fill="#28f028"/>
+  <rect x="9" y="6" width="2" height="1" fill="#28f028"/>
+  <rect x="11" y="7" width="1" height="2" fill="#28f028"/>
+  <rect x="12" y="9" width="2" height="1" fill="#28f028"/>
+  <rect x="2" y="12" width="12" height="1" fill="#0f7a0f"/>
+</svg>

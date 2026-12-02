@@ -59,6 +59,7 @@
           <div class="menu-pop" role="menu">
             <button type="button" data-cmd="open-manager">Service Manager… <kbd>M</kbd></button>
             <button type="button" data-cmd="open-docker" data-docker>Docker containers… <kbd>D</kbd></button>
+            <button type="button" data-cmd="open-ai" data-ai hidden>AI usage… <kbd>U</kbd></button>
           </div>
         </div>
         <div class="menu" data-menu="help">
@@ -88,6 +89,7 @@
             <div class="tp-body">
               <button type="button" class="tp-link" data-cmd="open-manager"><span>🛠️</span>Manage services</button>
               <button type="button" class="tp-link" data-cmd="open-docker" data-docker><span>🖥️</span>Server apps</button>
+              <button type="button" class="tp-link" data-cmd="open-ai" data-ai hidden><span><img class="inline-icon" src="/assets/ai-usage.svg" alt="" /></span>AI usage</button>
               <button type="button" class="tp-link" data-cmd="refresh-status"><span>🔄</span>Refresh status</button>
             </div>
           </section>
@@ -235,6 +237,35 @@
       </table></div>
     </section>
 
+    <!-- AI Usage: subscription limits via the bundled CodexBar CLI -->
+    <section id="win-ai" class="window floating ai-window" data-window="ai" data-title="AI Usage" data-icon="/assets/ai-usage.svg" hidden aria-label="AI subscription usage">
+      <header class="titlebar">
+        <div class="titlebar-title"><img class="titlebar-img" src="/assets/ai-usage.svg" alt="" /><span>AI Usage</span></div>
+        <div class="window-buttons">
+          <button type="button" class="wb wb-min" data-action="minimize" aria-label="Minimize"></button>
+          <button type="button" class="wb wb-close" data-action="close" aria-label="Close"></button>
+        </div>
+      </header>
+      <div class="xp-tabs" role="tablist">
+        <button type="button" class="xp-tab active" role="tab" data-ai-tab="usage">Usage</button>
+        <button type="button" class="xp-tab" role="tab" data-ai-tab="accounts">Accounts</button>
+      </div>
+      <div class="xp-tab-page" data-ai-page="usage">
+        <div id="aiUsage" class="ai-usage" aria-live="polite"></div>
+      </div>
+      <div class="xp-tab-page ai-accounts" data-ai-page="accounts" hidden>
+        <aside class="ai-provider-pane">
+          <input id="aiProviderFilter" class="xp-input" type="search" placeholder="Find a provider…" />
+          <div id="aiProviderList" class="ai-provider-list" role="listbox"></div>
+        </aside>
+        <div id="aiProviderDetail" class="ai-provider-detail"></div>
+      </div>
+      <footer class="ai-statusbar">
+        <span id="aiStatus">Not loaded yet</span>
+        <span class="ai-statusbar-right"><span id="aiVersion"></span><button id="aiRefresh" type="button" class="xp-button small">🔄 Refresh</button></span>
+      </footer>
+    </section>
+
     <!-- About -->
     <section id="win-about" class="window floating about-window" data-window="about" data-title="About" data-icon="ℹ️" hidden aria-label="About">
       <header class="titlebar">
@@ -275,6 +306,7 @@
         <div class="sm-right">
           <button type="button" class="sm-item" data-cmd="open-manager"><span>🛠️</span><strong>Service Manager</strong></button>
           <button type="button" class="sm-item" data-cmd="open-docker" data-docker><span>🖥️</span><strong>Server Apps</strong></button>
+          <button type="button" class="sm-item" data-cmd="open-ai" data-ai hidden><span><img class="inline-icon" src="/assets/ai-usage.svg" alt="" /></span><strong>AI Usage</strong></button>
           <hr />
           <div id="smCategories"></div>
           <hr />
@@ -312,6 +344,7 @@
     <div class="tray">
       <button id="trayHealth" type="button" class="tray-icon" title="Service health">🟢</button>
       <button id="trayDocker" type="button" class="tray-icon" title="Server Apps" data-cmd="open-docker" data-docker hidden>🖥️</button>
+      <button id="trayAi" type="button" class="tray-icon" title="AI Usage" data-cmd="open-ai" data-ai hidden><img src="/assets/ai-usage.svg" alt="" /></button>
       <time id="clock" class="clock"></time>
     </div>
   </footer>

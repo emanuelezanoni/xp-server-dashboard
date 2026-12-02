@@ -11,6 +11,7 @@ import { createDockerClient } from './docker.js';
 import { createHostScanner } from './hostscan.js';
 import { createIconStore, normalizeSvg } from './icons.js';
 import { createFaviconStore, faviconSite, isDomain } from './favicons.js';
+import { createCodexBar } from './codexbar.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -42,6 +43,11 @@ const favicons = createFaviconStore({
   cacheDir: process.env.ICON_CACHE_DIR || path.join(path.dirname(configStore.configPath), 'icons'),
   normalizeSvg,
 });
+// AI subscription usage via the bundled CodexBar CLI; its config (with provider secrets) sits next to the catalog.
+const codexbar = createCodexBar({
+  configPath: process.env.CODEXBAR_CONFIG ?? (process.env.CODEXBAR === 'false' ? '' : path.join(path.dirname(configStore.configPath), 'codexbar', 'config.json')),
+});
+await codexbar.prepare().catch((error) => console.warn(`CodexBar unavailable: ${error.message}`));
 const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
 const build = String(process.env.BUILD_SHA || '').slice(0, 12) || 'dev';
 const version = { version: pkg.version, build, startedAt: Date.now() };
@@ -53,6 +59,8 @@ const capabilities = () => ({
   configWritable: configStore.writable,
   dockerEnabled: docker.enabled && auth.writesEnabled,
   hostScanEnabled: hostScan.enabled && auth.writesEnabled,
+  aiUsageEnabled: Boolean(codexbar.available) && auth.writesEnabled,
+  codexbarVersion: codexbar.version || null,
   ...version,
 });
 
@@ -223,6 +231,29 @@ app.post('/api/admin/services/reorder', async (req, res) => {
     res.status(400).json({ ok: false, error: error.message });
   }
 });
+
+// AI usage window (CodexBar). Admin-only: it shows account emails and drives provider logins.
+const aiRoute = (handler) => async (req, res) => {
+  try {
+    const result = await handler(req, res);
+    if (!res.headersSent) res.json(result ?? { ok: true });
+  } catch (error) {
+    res.status(error.status || 500).json({ ok: false, error: error.message });
+  }
+};
+app.get('/api/admin/ai/usage', aiRoute((req) => codexbar.snapshot({ fresh: req.query.fresh === '1' })));
+app.get('/api/admin/ai/providers', aiRoute(async (req) => ({ version: codexbar.version, providers: await codexbar.providers({ fresh: req.query.fresh === '1' }) })));
+app.post('/api/admin/ai/providers/:id/enabled', aiRoute((req) => codexbar.setEnabled(req.params.id, Boolean(req.body?.enabled))));
+app.post('/api/admin/ai/providers/:id/source', aiRoute((req) => codexbar.setSource(req.params.id, String(req.body?.source || 'auto'))));
+app.post('/api/admin/ai/providers/:id/api-key', aiRoute((req) => codexbar.setApiKey(req.params.id, req.body?.value)));
+app.post('/api/admin/ai/providers/:id/cookie', aiRoute((req) => codexbar.setCookie(req.params.id, req.body?.value)));
+app.post('/api/admin/ai/providers/:id/clear', aiRoute((req) => codexbar.clearCredential(req.params.id, String(req.body?.which || 'all'))));
+app.post('/api/admin/ai/providers/:id/accounts', aiRoute((req) => codexbar.addAccount(req.params.id, req.body || {})));
+app.put('/api/admin/ai/providers/:id/accounts/:account', aiRoute((req) => codexbar.updateAccount(req.params.id, req.params.account, req.body || {})));
+app.delete('/api/admin/ai/providers/:id/accounts/:account', aiRoute((req) => codexbar.removeAccount(req.params.id, req.params.account)));
+app.post('/api/admin/ai/providers/:id/login', aiRoute((req) => (req.body?.value != null ? codexbar.stdinLogin(req.params.id, req.body.value) : codexbar.startDeviceLogin(req.params.id))));
+app.get('/api/admin/ai/login/:key', aiRoute((req, res) => codexbar.loginState(req.params.key) || res.status(404).json({ ok: false, error: 'Login expired' })));
+app.delete('/api/admin/ai/login/:key', aiRoute((req) => ({ ok: codexbar.cancelLogin(req.params.key) })));
 
 app.post('/api/reload', auth.requireAdmin, async (_req, res) => {
   try {
