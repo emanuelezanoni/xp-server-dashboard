@@ -146,6 +146,96 @@ assert.equal(login.status, 'authorized');
 assert.equal('child' in login, false);
 await assert.rejects(cb.startDeviceLogin('claude'), /no device login/);
 
+// Official sign-in: fake `script`, `claude` and `codex` that behave like the real ones (URL, code prompt, creds file).
+const fakeScript = path.join(dir, 'script');
+await writeFile(fakeScript, '#!/bin/sh\n# script -qfec "<command>" /dev/null\nexec sh -c "$2"\n');
+const fakeClaude = path.join(dir, 'claude');
+await writeFile(fakeClaude, `#!/usr/bin/env node
+const fs = require('fs'); const path = require('path');
+const args = process.argv.slice(2);
+if (args[0] === 'auth' && args[1] === 'login') {
+  process.stdout.write("If the browser didn't open, visit:\\r\\n\\u001b]8;;https://claude.ai/oauth/authorize?z-TEST\\u0007https://claude.ai/oauth/authorize?z-TEST\\u001b]8;;\\u0007\\r\\nPaste code here if prompted > ");
+  process.stdin.on('data', (d) => {
+    const code = String(d).trim();
+    process.stdout.write('\\r\\nSigning in…\\r\\n');
+    if (code !== 'good#state') { process.stdout.write("Couldn't log in: That code wasn't accepted.\\r\\n"); process.exit(1); }
+    fs.mkdirSync(path.join(process.env.HOME, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(process.env.HOME, '.claude', '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'sk-ant-oat01-SECRET', refreshToken: 'sk-ant-ort01-SECRET', expiresAt: Date.now() + 3600e3 } }));
+    process.stdout.write('Login successful.\\r\\n'); process.exit(0);
+  });
+  return;
+}
+if (args[0] === 'auth' && args[1] === 'logout') { fs.rmSync(path.join(process.env.HOME, '.claude'), { recursive: true, force: true }); process.exit(0); }
+process.exit(0);
+`);
+const fakeCodex = path.join(dir, 'codex');
+await writeFile(fakeCodex, `#!/usr/bin/env node
+const fs = require('fs'); const path = require('path');
+if (process.argv[2] === 'login') {
+  console.log('1. Open this link in your browser and sign in to your account\\n   https://auth.openai.com/codex/device\\n\\n2. Enter this one-time code (expires in 15 minutes)\\n   F4B7-8VPSY\\n');
+  setTimeout(() => { fs.mkdirSync(process.env.CODEX_HOME, { recursive: true }); fs.writeFileSync(path.join(process.env.CODEX_HOME, 'auth.json'), '{"tokens":{"access_token":"x"}}'); process.exit(0); }, 300);
+  return;
+}
+process.exit(0);
+`);
+for (const file of [fakeScript, fakeClaude, fakeCodex]) await chmod(file, 0o755);
+const cb2 = createCodexBar({ bin: fake, configPath: path.join(dir, 'state2', 'codexbar', 'config.json'), claudeBin: fakeClaude, codexBin: fakeCodex, scriptBin: fakeScript });
+await cb2.prepare();
+let catalog2 = await cb2.providers();
+assert.equal(catalog2.find((p) => p.id === 'claude').officialLogin, 'code');
+assert.equal(catalog2.find((p) => p.id === 'codex').officialLogin, 'device');
+assert.equal(catalog2.find((p) => p.id === 'copilot').officialLogin, null);
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function until(fn, ms = 4000) { const end = Date.now() + ms; while (Date.now() < end) { const v = await fn(); if (v) return v; await wait(50); } throw new Error('timeout'); }
+
+// Claude: URL appears, a wrong code fails cleanly and leaves nothing behind.
+let signin = await cb2.startOfficialLogin('claude');
+await until(() => cb2.loginState(signin.key).status === 'waiting_code');
+assert.equal(cb2.loginState(signin.key).url, 'https://claude.ai/oauth/authorize?z-TEST');
+assert.throws(() => cb2.submitLoginCode(signin.key, 'two words'), /exactly as shown/);
+cb2.submitLoginCode(signin.key, 'bad#code');
+await until(() => cb2.loginState(signin.key).status === 'failed');
+assert.match(cb2.loginState(signin.key).error, /wasn't accepted/);
+assert.equal((await cb2.loginAccounts()).length, 0, 'failed sign-in leaves no account');
+
+// Claude: right code → connected account, two of them, usage per account, no secrets anywhere.
+for (const label of ['Personal', 'Work']) {
+  signin = await cb2.startOfficialLogin('claude', label);
+  await until(() => cb2.loginState(signin.key).status === 'waiting_code');
+  cb2.submitLoginCode(signin.key, 'good#state');
+  await until(() => cb2.loginState(signin.key).status === 'authorized');
+}
+let signed = await cb2.loginAccounts();
+assert.deepEqual(signed.map((a) => [a.provider, a.label, a.connected]), [['claude', 'Personal', true], ['claude', 'Work', true]]);
+assert.ok(signed[0].expiresAt > Date.now());
+const home2 = path.join(dir, 'state2', 'codexbar', 'accounts', signed[0].id);
+assert.equal((await stat(home2)).mode & 0o777, 0o700, 'account home is private');
+
+// Codex: device code surfaces, approval finishes by itself.
+signin = await cb2.startOfficialLogin('codex');
+await until(() => cb2.loginState(signin.key).userCode === 'F4B7-8VPSY');
+assert.equal(cb2.loginState(signin.key).url, 'https://auth.openai.com/codex/device');
+await until(() => cb2.loginState(signin.key).status === 'authorized');
+signed = await cb2.loginAccounts();
+assert.equal(signed.filter((a) => a.provider === 'codex').length, 1);
+
+catalog2 = await cb2.providers();
+assert.equal(catalog2.find((p) => p.id === 'claude').loginAccounts.length, 2);
+const snap2 = await cb2.snapshot({ fresh: true });
+const claudeCards = snap2.providers.filter((e) => e.provider === 'claude');
+assert.deepEqual(claudeCards.map((e) => e.account).sort(), ['Personal', 'Work']);
+assert.ok(claudeCards.every((e) => e.loginAccountId && e.windows.length === 2));
+assert.equal(snap2.providers.filter((e) => e.provider === 'codex').length, 1);
+assert.ok(!JSON.stringify([snap2, catalog2]).includes('SECRET'), 'no tokens in API output');
+const calls2 = (await readFile(log, 'utf8')).trim().split('\n').map((line) => JSON.parse(line)).filter((c) => c.config?.includes('accounts'));
+assert.ok(calls2.length >= 3 && calls2.every((c) => c.home === path.dirname(c.config)), 'each account fetch uses its own home + config');
+
+await cb2.renameLoginAccount(signed[0].id, 'Main');
+await cb2.removeLoginAccount(signed[1].id);
+signed = await cb2.loginAccounts();
+assert.deepEqual(signed.filter((a) => a.provider === 'claude').map((a) => a.label), ['Main']);
+await assert.rejects(cb2.removeLoginAccount('../../etc'), /not found/);
+
 // Error text is scrubbed of anything token-shaped.
 assert.equal(cb._internals.cleanError('bad sessionKey=sk-ant-sid01-XYZ; token=abc'), 'bad sessionKey=…; token=…');
 

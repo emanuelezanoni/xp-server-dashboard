@@ -1402,13 +1402,8 @@ function tick() {
 
 /* ---------------------------------------------------------------- AI usage (CodexBar) */
 
-// Help for the credentials people actually paste. Everything else comes from the CLI's own provider metadata.
-const AI_HELP = {
-  claude: 'Claude subscription: sign in at claude.ai, open DevTools → Application → Cookies → https://claude.ai and copy the value of <code>sessionKey</code> (starts with <code>sk-ant-sid</code>). One account per subscription; use a private window for the second one so the first session stays valid. An OAuth token (<code>sk-ant-oat…</code>) from a Claude Code login also works.',
-  codex: 'Codex/ChatGPT: paste the <code>Cookie</code> request header of a chatgpt.com request (DevTools → Network → any request → Request headers → Cookie).',
-  cursor: 'Cursor: paste the <code>Cookie</code> request header of a cursor.com request.',
-};
-const ai = { tab: 'usage', usage: null, providers: null, selected: null, filter: '', login: null, busy: false, timer: null };
+const ai = { tab: 'usage', usage: null, providers: null, selected: null, filter: '', login: null, signin: null, signinTab: null, busy: false, timer: null };
+const AI_FEATURED = ['claude', 'codex', 'copilot'];
 
 async function openAi() {
   if (!state.aiEnabled) return;
@@ -1483,7 +1478,7 @@ function xpMeter(percent) {
 }
 
 function aiCard(entry) {
-  const who = [entry.account, entry.plan, entry.email].filter(Boolean);
+  const who = [...new Set([entry.account, entry.plan, entry.email].filter(Boolean))];
   const head = `<legend><img class="inline-icon" src="/icons/${attr(AI_ICON[entry.provider] || entry.provider)}" alt="" onerror="this.remove()" /> ${escapeHtml(entry.name)}${who.length ? ` <small>· ${escapeHtml(who.join(' · '))}</small>` : ''}</legend>`;
   if (entry.error) {
     return `<fieldset class="ai-card error">${head}<div class="ai-error">⚠️ ${escapeHtml(entry.error)}</div>
@@ -1513,7 +1508,7 @@ function renderAiUsage() {
   const list = data.providers || [];
   const box = $('#aiUsage');
   if (!data.enabledCount) {
-    box.innerHTML = `<div class="ai-empty"><strong>No AI subscriptions connected yet.</strong><span>Open the Accounts tab, pick a provider and sign in. Your credentials stay on this server, in CodexBar's own config file.</span>
+    box.innerHTML = `<div class="ai-empty"><strong>No AI subscriptions connected yet.</strong><span>Sign in to Claude, ChatGPT or any other provider in the Accounts tab.</span>
       <button type="button" class="xp-button" data-ai-goto="accounts">Connect an account…</button></div>`;
   } else if (!list.length) {
     box.innerHTML = `<div class="ai-empty error">⚠️ ${escapeHtml(data.error || 'CodexBar returned nothing.')}</div>`;
@@ -1524,14 +1519,16 @@ function renderAiUsage() {
   aiSetStatus(`${list.length} account${list.length === 1 ? '' : 's'}${errors ? ` · ${errors} with errors` : ''} · updated ${data.updatedAt ? timeAgo(Date.parse(data.updatedAt)) : 'never'}${data.refreshing ? ' · refreshing…' : ''}`, Boolean(errors && errors === list.length));
 }
 
+const aiActive = (p) => p.enabled || p.loginAccounts.some((a) => a.connected);
+
 function renderAiProviders() {
   const q = ai.filter.trim().toLowerCase();
   const list = (ai.providers || []).filter((p) => !q || `${p.name} ${p.id}`.toLowerCase().includes(q))
-    .sort((a, b) => (Number(b.enabled) - Number(a.enabled)) || a.name.localeCompare(b.name));
+    .sort((a, b) => (Number(aiActive(b)) - Number(aiActive(a))) || ((AI_FEATURED.indexOf(a.id) + 1 || 99) - (AI_FEATURED.indexOf(b.id) + 1 || 99)) || a.name.localeCompare(b.name));
   $('#aiProviderList').innerHTML = list.map((p) => {
-    const connected = p.accounts.length || p.hasApiKey || p.hasCookie;
+    const connected = p.loginAccounts.length || p.accounts.length || p.hasApiKey || p.hasCookie;
     return `<button type="button" class="ai-provider ${p.id === ai.selected ? 'selected' : ''}" data-ai-provider="${attr(p.id)}" role="option">
-      <span class="ai-check ${p.enabled ? 'on' : ''}" aria-hidden="true">${p.enabled ? '✔' : ''}</span>
+      <span class="ai-check ${aiActive(p) ? 'on' : ''}" aria-hidden="true">${aiActive(p) ? '✔' : ''}</span>
       <span>${escapeHtml(p.name)}</span>${connected ? '<small title="Credentials stored">🔑</small>' : ''}</button>`;
   }).join('') || '<div class="hint">No match.</div>';
   renderAiDetail();
@@ -1549,48 +1546,116 @@ function renderAiDetail() {
   const p = (ai.providers || []).find((item) => item.id === ai.selected);
   const pane = $('#aiProviderDetail');
   if (!p) { pane.innerHTML = '<div class="ai-empty">Pick a provider on the left.</div>'; return; }
-  const parts = [];
-  parts.push(`<div class="ai-detail-head"><img class="ai-detail-icon" src="/icons/${attr(AI_ICON[p.id] || p.id)}" alt="" onerror="this.remove()" /><div><h3>${escapeHtml(p.name)}</h3>
-    <label class="checkbox"><input type="checkbox" data-ai-enable ${p.enabled ? 'checked' : ''} /> Show this provider in AI Usage</label></div></div>`);
-  if (AI_HELP[p.id]) parts.push(`<div class="ai-help">💡 ${AI_HELP[p.id]}</div>`);
-  if (p.supportsAccounts) {
-    const rows = p.accounts.map((account) => `<tr><td>${escapeHtml(account.label)}${account.active ? ' <small>(active)</small>' : ''}</td><td>${account.addedAt ? escapeHtml(new Date(account.addedAt * 1000).toLocaleDateString()) : ''}</td>
-      <td class="ai-actions"><button type="button" class="xp-button small" data-ai-replace="${attr(account.id)}">Replace credential…</button> <button type="button" class="xp-button small danger" data-ai-remove="${attr(account.id)}">Remove</button></td></tr>`).join('');
-    parts.push(`<fieldset><legend>${escapeHtml(p.accountsTitle || 'Accounts')}</legend>
-      ${rows ? `<table class="ai-accounts-table"><tbody>${rows}</tbody></table>` : '<div class="hint">No accounts yet.</div>'}
-      <div class="ai-inline"><input class="xp-input ai-label" data-ai-account-label placeholder="Name (e.g. Personal)" maxlength="80" />
-      <input class="xp-input" type="password" autocomplete="off" spellcheck="false" data-ai-account-token placeholder="Credential" />
-      <button type="button" class="xp-button primary" data-ai-add-account>Add account</button></div>
-      ${p.accountsHint ? `<div class="hint">${escapeHtml(p.accountsHint)}</div>` : ''}</fieldset>`);
-  }
-  if (p.deviceLogin) {
+  const parts = [`<div class="ai-detail-head"><img class="ai-detail-icon" src="/icons/${attr(AI_ICON[p.id] || p.id)}" alt="" onerror="this.remove()" /><div><h3>${escapeHtml(p.name)}</h3></div></div>`];
+  const manual = [];
+  const enableBox = `<label class="checkbox"><input type="checkbox" data-ai-enable ${p.enabled ? 'checked' : ''} /> ${p.officialLogin ? 'Also read usage with the credentials below' : 'Show this provider in AI Usage'}</label>`;
+
+  if (p.officialLogin) {
+    parts.push(`<fieldset><legend>Accounts</legend>${aiSigninAccounts(p)}${aiSigninBox(p)}</fieldset>`);
+  } else if (p.deviceLogin) {
     const login = ai.login?.provider === p.id ? ai.login : null;
-    parts.push(`<fieldset><legend>Sign in</legend>${login ? aiLoginBox(login) : `<div class="ai-inline"><button type="button" class="xp-button primary" data-ai-device>Sign in with a device code…</button></div>
-      <div class="hint">CodexBar asks ${escapeHtml(p.name)} for a one-time code; you approve it on any device.</div>`}</fieldset>`);
+    parts.push(`<fieldset><legend>Sign in</legend>${login ? aiDeviceBox(login) : `<button type="button" class="xp-button primary ai-big" data-ai-device>Sign in with ${escapeHtml(p.name)}…</button>`}</fieldset>`);
   }
-  if (p.stdinLogin) parts.push(aiSecretForm('login', 'Validated sign-in (Cookie header)', 'Cookie header with sessionKey', false));
-  if (p.supportsCookie && !p.stdinLogin) parts.push(aiSecretForm('cookie', 'Cookie header', 'name=value; other=value', p.hasCookie));
-  if (p.supportsApiKey) parts.push(aiSecretForm('api-key', p.id === 'claude' ? 'Admin API key (organisation spend, optional)' : 'API key', 'Paste the key', p.hasApiKey));
+  if (!p.officialLogin) parts.push(enableBox);
+
+  const tokenAccounts = p.supportsAccounts ? `<fieldset><legend>${escapeHtml(p.accountsTitle || 'Saved credentials')}</legend>
+      ${p.accounts.length ? `<table class="ai-accounts-table"><tbody>${p.accounts.map((account) => `<tr><td>${escapeHtml(account.label)}${account.active ? ' <small>(active)</small>' : ''}</td>
+      <td class="ai-actions"><button type="button" class="xp-button small" data-ai-replace="${attr(account.id)}">Replace…</button> <button type="button" class="xp-button small danger" data-ai-remove="${attr(account.id)}">Remove</button></td></tr>`).join('')}</tbody></table>` : ''}
+      <div class="ai-inline"><input class="xp-input ai-label" data-ai-account-label placeholder="Name" maxlength="80" />
+      <input class="xp-input" type="password" autocomplete="off" spellcheck="false" data-ai-account-token placeholder="Token or cookie" />
+      <button type="button" class="xp-button" data-ai-add-account>Add</button></div></fieldset>` : '';
+  const apiKey = p.supportsApiKey ? aiSecretForm('api-key', p.id === 'claude' ? 'Admin API key' : 'API key', 'Paste the key', p.hasApiKey) : '';
+  const cookie = p.supportsCookie && !p.stdinLogin ? aiSecretForm('cookie', 'Cookie header', 'name=value; other=value', p.hasCookie) : '';
   const sources = ['auto', ...p.sourceModes.filter((mode) => mode !== 'auto')];
-  if (sources.length > 2) {
-    parts.push(`<fieldset><legend>Advanced</legend><label class="ai-inline">Data source
-      <select class="xp-input" data-ai-source>${sources.map((mode) => `<option value="${attr(mode)}" ${mode === p.source ? 'selected' : ''}>${escapeHtml(mode)}</option>`).join('')}</select></label>
-      <div class="hint">Auto lets CodexBar pick. Force one only if Auto keeps failing.</div></fieldset>`);
-  }
-  if (!p.supportsAccounts && !p.supportsApiKey && !p.supportsCookie && !p.deviceLogin) {
-    parts.push(`<div class="hint">CodexBar reads ${escapeHtml(p.name)} from a local app or CLI login, which this server cannot do from the browser.${p.environmentVariables.length ? ` Environment: ${escapeHtml(p.environmentVariables.join(', '))}.` : ''}</div>`);
+  const source = sources.length > 2 ? `<label class="ai-inline">Data source <select class="xp-input" data-ai-source>${sources.map((mode) => `<option value="${attr(mode)}" ${mode === p.source ? 'selected' : ''}>${escapeHtml(mode)}</option>`).join('')}</select></label>` : '';
+
+  // What a normal person uses stays in sight: sign-in buttons, or an API key for API-only providers.
+  // Tokens, cookies and source overrides are power tools: tucked away.
+  const easy = !p.officialLogin && !p.deviceLogin && p.supportsApiKey;
+  if (easy) parts.push(apiKey);
+  if (p.stdinLogin) parts.push(aiSecretForm('login', 'Console session', 'Cookie header with sessionKey', false));
+  if (p.officialLogin) manual.push(enableBox);
+  manual.push(tokenAccounts, easy ? '' : apiKey, cookie, source);
+  const manualHtml = manual.filter(Boolean).join('');
+  if (manualHtml) parts.push(`<details class="ai-advanced" ${p.officialLogin || p.deviceLogin || easy ? '' : 'open'}><summary>Other ways to connect</summary>${manualHtml}</details>`);
+  if (!p.officialLogin && !p.deviceLogin && !p.supportsAccounts && !p.supportsApiKey && !p.supportsCookie) {
+    parts.push(`<div class="hint">${escapeHtml(p.name)} can only be read from an app installed on the same computer, so it cannot be connected here.</div>`);
   }
   parts.push('<div class="ai-inline ai-test"><button type="button" class="xp-button" data-ai-test>Test now</button><span id="aiTestResult" class="hint"></span></div>');
   pane.innerHTML = parts.join('');
+  $('[data-ai-signin-code]', pane)?.focus();
 }
 
-function aiLoginBox(login) {
+function aiSigninAccounts(p) {
+  if (!p.loginAccounts.length) return '';
+  const entries = (ai.usage?.providers || []).filter((entry) => entry.loginAccountId);
+  return `<table class="ai-accounts-table"><tbody>${p.loginAccounts.map((account) => {
+    const seen = entries.find((entry) => entry.loginAccountId === account.id);
+    const name = account.label || seen?.email || `${p.officialName} account`;
+    const state = !account.connected ? '<span class="ai-bad">signed out</span>' : seen?.error ? '<span class="ai-bad">needs attention</span>' : '<span class="ai-good">connected</span>';
+    return `<tr><td><b>${escapeHtml(name)}</b>${seen?.plan ? ` <small>${escapeHtml(seen.plan)}</small>` : ''}${account.label && seen?.email ? `<br><small>${escapeHtml(seen.email)}</small>` : ''}</td><td>${state}</td>
+      <td class="ai-actions"><button type="button" class="xp-button small" data-ai-rename="${attr(account.id)}">Rename…</button> <button type="button" class="xp-button small danger" data-ai-signout="${attr(account.id)}">Sign out</button></td></tr>`;
+  }).join('')}</tbody></table>`;
+}
+
+function aiSigninBox(p) {
+  const s = ai.signin?.provider === p.id ? ai.signin : null;
+  const more = p.loginAccounts.length ? 'Add another account' : `Sign in with ${p.officialName}`;
+  if (!s || s.status === 'authorized' && s.seen) {
+    return `<button type="button" class="xp-button primary ai-big" data-ai-signin>${escapeHtml(more)}…</button>
+      ${p.loginAccounts.length && p.officialLogin === 'code' ? `<div class="hint">For a different ${escapeHtml(p.officialName)} account, sign out of claude.ai in your browser first (or use a private window).</div>` : ''}`;
+  }
+  const cancel = '<button type="button" class="xp-button small" data-ai-signin-cancel>Cancel</button>';
+  if (s.status === 'authorized') return '<div class="ai-ok">✔ Signed in. Fetching usage…</div>';
+  if (s.status === 'failed') return `<div class="ai-error">⚠️ ${escapeHtml(s.error || 'Sign-in failed')}</div><button type="button" class="xp-button primary" data-ai-signin>Try again</button>`;
+  if (!s.url) return `<div class="ai-wait"><span class="ai-spinner"></span> Preparing the ${escapeHtml(p.officialName)} sign-in… ${cancel}</div>`;
+  if (s.mode === 'device') {
+    return `<div class="ai-steps">
+      <div class="ai-step"><span class="ai-step-n">1</span><span>Open <a href="${attr(s.url)}" target="_blank" rel="noreferrer">${escapeHtml(s.url.replace(/^https:\/\//, ''))}</a> and sign in.</span></div>
+      <div class="ai-step"><span class="ai-step-n">2</span><span>Enter this code: <code class="ai-code" title="Click to copy" data-ai-copy="${attr(s.userCode)}">${escapeHtml(s.userCode)}</code></span></div>
+      <div class="ai-wait"><span class="ai-spinner"></span> Waiting for you to approve… ${cancel}</div></div>`;
+  }
+  return `<div class="ai-steps">
+    <div class="ai-step"><span class="ai-step-n">1</span><span><a class="xp-button primary" href="${attr(s.url)}" target="_blank" rel="noreferrer" data-ai-open>Open Claude sign-in</a> and click <b>Authorize</b>.</span></div>
+    <div class="ai-step"><span class="ai-step-n">2</span><span>Claude shows a code: copy it and paste it here.</span></div>
+    <div class="ai-inline"><input class="xp-input" data-ai-signin-code autocomplete="off" spellcheck="false" placeholder="Paste the code" ${s.status === 'verifying' ? 'disabled' : ''} />
+      <button type="button" class="xp-button primary" data-ai-signin-finish ${s.status === 'verifying' ? 'disabled' : ''}>${s.status === 'verifying' ? 'Checking…' : 'Finish'}</button> ${cancel}</div>
+    ${s.error ? `<div class="ai-error">⚠️ ${escapeHtml(s.error)}</div>` : ''}</div>`;
+}
+
+function aiDeviceBox(login) {
   if (login.status === 'authorized') return '<div class="ai-ok">✔ Signed in. Usage will show up on the next refresh.</div>';
   if (login.status === 'failed') return `<div class="ai-error">⚠️ ${escapeHtml(login.error || 'Sign-in failed')}</div><button type="button" class="xp-button" data-ai-device>Try again</button>`;
-  if (!login.userCode) return '<div class="hint">Asking for a code…</div>';
-  return `<div class="ai-device"><span>Open <a href="${attr(login.verificationURI)}" target="_blank" rel="noreferrer">${escapeHtml(login.verificationURI)}</a> and enter</span>
-    <code class="ai-code">${escapeHtml(login.userCode)}</code><span class="hint">Waiting for approval…</span>
-    <button type="button" class="xp-button small" data-ai-cancel>Cancel</button></div>`;
+  if (!login.userCode) return '<div class="ai-wait"><span class="ai-spinner"></span> Asking for a code…</div>';
+  return `<div class="ai-steps">
+    <div class="ai-step"><span class="ai-step-n">1</span><span>Open <a href="${attr(login.verificationURI)}" target="_blank" rel="noreferrer">${escapeHtml(login.verificationURI.replace(/^https:\/\//, ''))}</a></span></div>
+    <div class="ai-step"><span class="ai-step-n">2</span><span>Enter <code class="ai-code" title="Click to copy" data-ai-copy="${attr(login.userCode)}">${escapeHtml(login.userCode)}</code></span></div>
+    <div class="ai-wait"><span class="ai-spinner"></span> Waiting for approval… <button type="button" class="xp-button small" data-ai-cancel>Cancel</button></div></div>`;
+}
+
+async function aiPollSignin() {
+  clearTimeout(ai.signinTimer);
+  const s = ai.signin;
+  if (!s?.key) return;
+  try {
+    const progress = await api(`/api/admin/ai/login/${encodeURIComponent(s.key)}`);
+    const hadUrl = Boolean(s.url);
+    Object.assign(s, progress);
+    // The tab opened on click (so no popup blocker) is pointed at the sign-in page as soon as it exists.
+    if (!hadUrl && s.url && ai.signinTab && !ai.signinTab.closed) { try { ai.signinTab.location.href = s.url; } catch { /* closed */ } }
+  } catch (error) {
+    Object.assign(s, { status: 'failed', error: error.message });
+  }
+  const typing = document.activeElement?.matches?.('[data-ai-signin-code]') ? document.activeElement.value : null;
+  renderAiDetail();
+  if (typing != null) { const input = $('[data-ai-signin-code]'); if (input && !input.disabled) { input.value = typing; input.focus(); } }
+  if (s.status === 'authorized') {
+    await loadAiUsage(true);
+    s.seen = true;
+    await loadAiProviders();
+    return;
+  }
+  if (s.status !== 'failed' && isOpen('ai')) ai.signinTimer = setTimeout(aiPollSignin, s.url ? 2000 : 700);
 }
 
 async function aiDo(label, fn) {
@@ -1668,6 +1733,50 @@ win('ai').addEventListener('click', (event) => {
     if (!window.confirm('Remove this account and its stored credential?')) return undefined;
     return aiDo('Removing account', () => aiPost(`/accounts/${encodeURIComponent(remove.dataset.aiRemove)}`, null, 'DELETE'));
   }
+  if (t.closest('[data-ai-signin]')) {
+    const provider = ai.selected;
+    const p = ai.providers.find((item) => item.id === provider);
+    ai.signinTab = window.open('about:blank', '_blank');
+    if (ai.signinTab) ai.signinTab.document.write(`<title>Signing in…</title><p style="font:14px Tahoma,sans-serif;padding:20px">Opening the ${escapeHtml(p?.officialName || '')} sign-in…</p>`);
+    ai.signin = { provider, status: 'starting', mode: p?.officialLogin };
+    renderAiDetail();
+    return aiPost('/signin', {}).then(({ key }) => { ai.signin.key = key; ai.signinTimer = setTimeout(aiPollSignin, 500); })
+      .catch((error) => { ai.signinTab?.close(); Object.assign(ai.signin, { status: 'failed', error: error.message }); renderAiDetail(); });
+  }
+  if (t.closest('[data-ai-signin-finish]')) {
+    const input = $('[data-ai-signin-code]', $('#aiProviderDetail'));
+    const code = input.value.trim();
+    if (!code) return input.focus();
+    ai.signin.status = 'verifying';
+    ai.signin.error = '';
+    renderAiDetail();
+    return api(`/api/admin/ai/login/${encodeURIComponent(ai.signin.key)}/code`, { method: 'POST', body: JSON.stringify({ code }) })
+      .then(() => aiPollSignin())
+      .catch((error) => { Object.assign(ai.signin, { status: 'waiting_code', error: error.message }); renderAiDetail(); });
+  }
+  if (t.closest('[data-ai-signin-cancel]')) {
+    if (ai.signin?.key) api(`/api/admin/ai/login/${encodeURIComponent(ai.signin.key)}`, { method: 'DELETE' }).catch(() => {});
+    ai.signinTab?.close();
+    ai.signin = null;
+    clearTimeout(ai.signinTimer);
+    return renderAiDetail();
+  }
+  const copy = t.closest('[data-ai-copy]');
+  if (copy) {
+    navigator.clipboard?.writeText(copy.dataset.aiCopy).then(() => aiSetStatus('Code copied')).catch(() => {});
+    return undefined;
+  }
+  const rename = t.closest('[data-ai-rename]');
+  if (rename) {
+    const label = window.prompt('Name for this account (e.g. Personal, Work):');
+    if (label == null) return undefined;
+    return aiDo('Renaming', () => api(`/api/admin/ai/signins/${encodeURIComponent(rename.dataset.aiRename)}`, { method: 'PUT', body: JSON.stringify({ label }) }));
+  }
+  const signout = t.closest('[data-ai-signout]');
+  if (signout) {
+    if (!window.confirm('Sign this account out and forget it on the server?')) return undefined;
+    return aiDo('Signing out', () => api(`/api/admin/ai/signins/${encodeURIComponent(signout.dataset.aiSignout)}`, { method: 'DELETE' }));
+  }
   if (t.closest('[data-ai-device]')) {
     const provider = ai.selected;
     ai.login = { provider, status: 'starting' };
@@ -1706,6 +1815,7 @@ win('ai').addEventListener('change', (event) => {
   }
 });
 win('ai').addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' && event.target.matches('[data-ai-signin-code]')) { event.preventDefault(); $('[data-ai-signin-finish]')?.click(); return; }
   if (event.key !== 'Enter' || !event.target.matches('input[type="password"]')) return;
   event.preventDefault();
   const form = event.target.closest('fieldset');

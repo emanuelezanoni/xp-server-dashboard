@@ -252,6 +252,10 @@ app.post('/api/admin/ai/providers/:id/accounts', aiRoute((req) => codexbar.addAc
 app.put('/api/admin/ai/providers/:id/accounts/:account', aiRoute((req) => codexbar.updateAccount(req.params.id, req.params.account, req.body || {})));
 app.delete('/api/admin/ai/providers/:id/accounts/:account', aiRoute((req) => codexbar.removeAccount(req.params.id, req.params.account)));
 app.post('/api/admin/ai/providers/:id/login', aiRoute((req) => (req.body?.value != null ? codexbar.stdinLogin(req.params.id, req.body.value) : codexbar.startDeviceLogin(req.params.id))));
+app.post('/api/admin/ai/providers/:id/signin', aiRoute((req) => codexbar.startOfficialLogin(req.params.id, req.body?.label)));
+app.post('/api/admin/ai/login/:key/code', aiRoute((req) => codexbar.submitLoginCode(req.params.key, req.body?.code)));
+app.put('/api/admin/ai/signins/:account', aiRoute((req) => codexbar.renameLoginAccount(req.params.account, req.body?.label)));
+app.delete('/api/admin/ai/signins/:account', aiRoute((req) => codexbar.removeLoginAccount(req.params.account)));
 app.get('/api/admin/ai/login/:key', aiRoute((req, res) => codexbar.loginState(req.params.key) || res.status(404).json({ ok: false, error: 'Login expired' })));
 app.delete('/api/admin/ai/login/:key', aiRoute((req) => ({ ok: codexbar.cancelLogin(req.params.key) })));
 

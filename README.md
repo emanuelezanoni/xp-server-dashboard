@@ -81,8 +81,17 @@ All of it comes from the official [CodexBar](https://github.com/steipete/CodexBa
   the release's `.tar.gz.sha256` asset), push, pull. New providers appear in the Accounts tab without UI changes.
 - `CODEXBAR=false` turns the feature off; `CODEXBAR_CONFIG` / `CODEXBAR_BIN` override paths.
 
-Claude subscriptions: paste the `sessionKey` cookie of claude.ai as an account credential (or an `sk-ant-oat…`
-OAuth token). claude.ai sits behind Cloudflare, which challenges datacenter/VPN IPs: a home server is fine.
+Signing in works like the CodexBar app: it reuses the providers' own official logins. The image bundles Claude Code
+and the OpenAI Codex CLI (pinned + sha256, used only to sign in). Each account gets a private home directory under
+`config/codexbar/accounts/<id>/` (0700) where the official CLI keeps its login; CodexBar reads usage from there.
+
+- **Claude:** *Sign in with Claude* runs `claude auth login`; the browser opens Anthropic's page, you approve, paste
+  the code Claude shows. Claude Code renews its own token ahead of expiry.
+- **ChatGPT / Codex:** *Sign in with ChatGPT* runs `codex login --device-auth`; you enter the shown code at
+  auth.openai.com and it finishes by itself.
+- **Copilot:** CodexBar's own GitHub device login.
+- Several accounts per provider are fine (two Claude subscriptions = two sign-ins). Cookies, tokens and source
+  overrides stay available under *Other ways to connect*.
 
 ## Keyboard
 

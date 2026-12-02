@@ -3,6 +3,7 @@
 // `codexbar` binary and its own config file, so a CodexBar upgrade (new providers, fixed endpoints) is just a
 // version bump in the Dockerfile. Secrets live only in that config file (0600); nothing here returns them.
 import fs from 'node:fs/promises';
+import { constants as fsConstants } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
@@ -16,6 +17,9 @@ export function createCodexBar({
   homeDir = process.env.CODEXBAR_HOME || '',
   refreshMs = (Number(process.env.CODEXBAR_REFRESH_SECONDS) || 300) * 1000,
   timeoutMs = 90_000,
+  claudeBin = process.env.CLAUDE_BIN || '/opt/ai/bin/claude',
+  codexBin = process.env.CODEX_BIN || '/opt/ai/bin/codex',
+  scriptBin = process.env.SCRIPT_BIN || 'script',
   spawnImpl = spawn,
 } = {}) {
   const enabled = Boolean(configPath) && process.env.CODEXBAR !== 'false';
@@ -36,15 +40,21 @@ export function createCodexBar({
     return run;
   }
 
-  function run(args, { stdin = null, timeout = timeoutMs } = {}) {
+  // Only what the tools need: the dashboard's own secrets (AUTH_PASSWORD…) never reach a child process.
+  function childEnv(extra = {}) {
+    const env = { PATH: [path.dirname(claudeBin), path.dirname(codexBin), process.env.PATH || '/usr/bin:/bin'].join(':'), HOME: home, CODEXBAR_CONFIG: configPath, NO_COLOR: '1' };
+    for (const key of ['HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'https_proxy', 'http_proxy', 'no_proxy', 'TZ', 'SSL_CERT_FILE']) {
+      if (process.env[key]) env[key] = process.env[key];
+    }
+    return { ...env, ...extra };
+  }
+
+  function run(args, { stdin = null, timeout = timeoutMs, env: extra = {}, command = bin } = {}) {
     return new Promise((resolve) => {
-      const env = { PATH: process.env.PATH || '/usr/bin:/bin', HOME: home, CODEXBAR_CONFIG: configPath, NO_COLOR: '1' };
-      for (const key of ['HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'https_proxy', 'http_proxy', 'no_proxy', 'TZ', 'SSL_CERT_FILE']) {
-        if (process.env[key]) env[key] = process.env[key];
-      }
+      const env = childEnv(extra);
       let child;
       try {
-        child = spawnImpl(bin, args, { env, cwd: home, stdio: ['pipe', 'pipe', 'pipe'] });
+        child = spawnImpl(command, args, { env, cwd: env.HOME, stdio: ['pipe', 'pipe', 'pipe'] });
       } catch (error) {
         resolve({ code: -1, stdout: '', stderr: String(error.message) });
         return;
@@ -86,6 +96,7 @@ export function createCodexBar({
     await fs.mkdir(home, { recursive: true, mode: 0o700 });
     const result = await run(['--version'], { timeout: 15_000 });
     available = result.code === 0;
+    await checkOfficial();
     version = available ? result.stdout.trim().replace(/^CodexBar\s*/i, '') : '';
     // First run: CodexBar switches some providers on by default (Codex). Nothing is signed in on a fresh
     // server, so start with everything off and let the Accounts tab switch on what gets a login.
@@ -149,6 +160,7 @@ export function createCodexBar({
     }
     const config = await readConfig();
     const stored = new Map((config.providers || []).map((entry) => [entry.id, entry]));
+    const logged = await loginAccounts();
     return catalog.map((item) => {
       const entry = stored.get(item.provider) || {};
       const auth = item.authentication || {};
@@ -157,7 +169,7 @@ export function createCodexBar({
       return {
         id: item.provider,
         name: item.displayName || item.provider,
-        enabled: entry.enabled ?? item.enabled ?? item.defaultEnabled ?? false,
+        enabled: Boolean(entry.enabled ?? item.enabled ?? item.defaultEnabled ?? false),
         source: entry.source || 'auto',
         sourceModes: auth.sourceModes || [],
         supportsApiKey: Boolean(auth.supportsConfigAPIKey),
@@ -170,6 +182,9 @@ export function createCodexBar({
         stdinLogin: item.provider === 'claudeplatform',
         environmentVariables: auth.environmentVariables || [],
         routes: (setup.routes || []).map((route) => ({ id: route.id, method: route.method, hint: route.hint || '', platforms: route.platforms || [] })),
+        officialLogin: officialAvailable[item.provider] ? OFFICIAL[item.provider].mode : null,
+        officialName: OFFICIAL[item.provider]?.name || null,
+        loginAccounts: logged.filter((account) => account.provider === item.provider),
         hasApiKey: Boolean(entry.apiKey),
         hasCookie: Boolean(entry.cookieHeader),
         accounts: accounts.map((account, index) => ({
@@ -314,8 +329,7 @@ export function createCodexBar({
     for (const [key, login] of logins) if (login.provider === id) { login.child?.kill('SIGTERM'); logins.delete(key); }
     const key = randomUUID();
     const login = { provider: id, startedAt: Date.now(), status: 'starting', userCode: '', verificationURI: '', expiresIn: null, error: '' };
-    const env = { PATH: process.env.PATH || '/usr/bin:/bin', HOME: home, CODEXBAR_CONFIG: configPath, NO_COLOR: '1' };
-    const child = spawnImpl(bin, ['config', 'login', '--provider', id, '--json'], { env, cwd: home, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawnImpl(bin, ['config', 'login', '--provider', id, '--json'], { env: childEnv(), cwd: home, stdio: ['ignore', 'pipe', 'pipe'] });
     login.child = child;
     let buffer = '';
     child.stdout.on('data', (chunk) => {
@@ -376,6 +390,168 @@ export function createCodexBar({
     invalidate();
   }
 
+
+  // ---- Official sign-in (the way the CodexBar app does it): each account is a private home directory where the
+  // provider's own CLI logs in, exactly as on a laptop. CodexBar then reads that login (OAuth) from the same home.
+  // Claude: `claude auth login` prints an authorize URL, Anthropic shows a code after approval, the user pastes it.
+  // ChatGPT/Codex: `codex login --device-auth` prints a URL and a one-time code; approval alone finishes it.
+  const accountsDir = configPath ? path.join(path.dirname(configPath), 'accounts') : '';
+  const OFFICIAL = {
+    claude: { name: 'Claude', bin: claudeBin, args: ['auth', 'login', '--claudeai'], cred: ['.claude', '.credentials.json'], mode: 'code' },
+    codex: { name: 'ChatGPT', bin: codexBin, args: ['login', '--device-auth'], cred: ['.codex', 'auth.json'], mode: 'device' },
+  };
+  const officialAvailable = {};
+  const ACCOUNT_ID = /^[0-9a-f-]{36}$/;
+
+  async function checkOfficial() {
+    for (const [id, tool] of Object.entries(OFFICIAL)) {
+      officialAvailable[id] = Boolean(await fs.access(tool.bin, fsConstants.X_OK).then(() => true).catch(() => false));
+    }
+  }
+
+  const accountDir = (id) => path.join(accountsDir, id);
+  const credPath = (provider, dir) => path.join(dir, ...OFFICIAL[provider].cred);
+  const accountEnv = (provider, dir) => ({ HOME: dir, CODEX_HOME: path.join(dir, '.codex'), CODEXBAR_CONFIG: path.join(dir, 'codexbar.json'), BROWSER: '/bin/false', DISABLE_AUTOUPDATER: '1' });
+
+  async function readJson(file) {
+    try { return JSON.parse(await fs.readFile(file, 'utf8')); } catch { return null; }
+  }
+
+  async function loginAccounts() {
+    if (!accountsDir) return [];
+    const names = await fs.readdir(accountsDir).catch(() => []);
+    const list = [];
+    for (const id of names.filter((name) => ACCOUNT_ID.test(name))) {
+      const dir = accountDir(id);
+      const meta = await readJson(path.join(dir, 'account.json'));
+      if (!meta || meta.pending || !OFFICIAL[meta.provider]) continue;
+      const cred = await readJson(credPath(meta.provider, dir));
+      // Only non-secret facts leave this function: expiry, never the tokens.
+      const expiresAt = meta.provider === 'claude' ? Number(cred?.claudeAiOauth?.expiresAt) || null : null;
+      list.push({ id, provider: meta.provider, label: meta.label || '', email: meta.email || '', createdAt: meta.createdAt || null, connected: Boolean(cred), expiresAt });
+    }
+    return list.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+  }
+
+  async function startOfficialLogin(provider, label = '') {
+    await ensureReady();
+    const tool = OFFICIAL[provider];
+    if (!tool) throw Object.assign(new Error('No official sign-in for this provider'), { status: 400 });
+    if (!officialAvailable[provider]) throw Object.assign(new Error(`${tool.name} sign-in tool is not installed in this image`), { status: 503 });
+    sweepLogins();
+    for (const [key, login] of logins) if (login.provider === provider && login.kind === 'official') { login.child?.kill('SIGTERM'); logins.delete(key); }
+    const accountId = randomUUID();
+    const dir = accountDir(accountId);
+    await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+    await fs.mkdir(path.join(dir, '.codex'), { recursive: true, mode: 0o700 }); // Codex refuses a missing CODEX_HOME
+    await fs.writeFile(path.join(dir, 'account.json'), JSON.stringify({ provider, label: String(label || '').trim().slice(0, 80), pending: true, createdAt: Date.now() }), { mode: 0o600 });
+    const key = randomUUID();
+    const login = { kind: 'official', provider, accountId, mode: tool.mode, startedAt: Date.now(), status: 'starting', url: '', userCode: '', error: '' };
+    // The CLIs want a terminal; util-linux `script` gives them one. Command string is built from fixed paths only.
+    const command = [tool.bin, ...tool.args].join(' ');
+    const child = spawnImpl(scriptBin, ['-qfec', command, '/dev/null'], { env: childEnv({ ...accountEnv(provider, dir), TERM: 'dumb', COLUMNS: '500' }), cwd: dir, stdio: ['pipe', 'pipe', 'pipe'] });
+    login.child = child;
+    let text = '';
+    const onData = (chunk) => {
+      if (text.length > 100_000) return;
+      text += chunk;
+      const plain = text.replace(/\u001b\]8;;[^\u0007]*\u0007/g, '').replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').replace(/\r/g, '');
+      const url = provider === 'claude'
+        ? /https:\/\/claude\.ai\/oauth\/authorize\?\S+/.exec(plain)?.[0]
+        : /https:\/\/auth\.openai\.com\/\S+/.exec(plain)?.[0];
+      if (url) login.url = url;
+      if (provider === 'codex') {
+        const code = /one-time code[^\n]*\n\s*([A-Z0-9]{4}-[A-Z0-9]{4,6})/i.exec(plain)?.[1] || /\b([A-Z0-9]{4}-[A-Z0-9]{5})\b/.exec(plain)?.[1];
+        if (code) login.userCode = code;
+      }
+      const failure = /Couldn't log in:\s*([^\n]+)/i.exec(plain)?.[1] || /\b(?:Error|error):\s*([^\n]+)/.exec(plain)?.[1];
+      if (failure) login.error = cleanError(failure);
+      if (login.status === 'starting' && login.url && (provider === 'codex' ? login.userCode : /Paste code/i.test(plain))) {
+        login.status = provider === 'claude' ? 'waiting_code' : 'waiting_approval';
+      }
+      if (/Signing in/i.test(plain) && login.status === 'waiting_code') login.status = 'verifying';
+    };
+    child.stdout.on('data', onData);
+    child.stderr.on('data', onData);
+    child.on('error', (error) => { login.status = 'failed'; login.error = cleanError(error.message); });
+    child.on('close', async (code) => {
+      login.child = null;
+      const cred = await readJson(credPath(provider, dir));
+      if (code === 0 && cred) {
+        const metaPath = path.join(dir, 'account.json');
+        const meta = (await readJson(metaPath)) || {};
+        await fs.writeFile(metaPath, JSON.stringify({ ...meta, pending: false, connectedAt: Date.now() }), { mode: 0o600 });
+        await writeAccountConfig(provider, dir);
+        login.status = 'authorized';
+        invalidate();
+      } else {
+        login.status = 'failed';
+        if (!login.error) login.error = code === null ? 'Sign-in cancelled' : 'Sign-in did not complete';
+        await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+      }
+    });
+    logins.set(key, login);
+    return { key };
+  }
+
+  async function writeAccountConfig(provider, dir) {
+    const file = path.join(dir, 'codexbar.json');
+    await fs.writeFile(file, `${JSON.stringify({ version: 1, providers: [{ id: provider, enabled: true }] }, null, 2)}\n`, { mode: 0o600 });
+  }
+
+  function submitLoginCode(key, code) {
+    const login = logins.get(String(key || ''));
+    if (!login || login.kind !== 'official' || !login.child) throw Object.assign(new Error('This sign-in is no longer running; start again'), { status: 404 });
+    const text = String(code ?? '').trim();
+    if (!text || text.length > 4000 || /[\r\n\s]/.test(text)) throw Object.assign(new Error('Paste the code exactly as shown'), { status: 400 });
+    login.error = '';
+    login.status = 'verifying';
+    login.child.stdin.write(`${text}\r`);
+    return { ok: true };
+  }
+
+  async function removeLoginAccount(accountId) {
+    if (!ACCOUNT_ID.test(String(accountId || ''))) throw Object.assign(new Error('Account not found'), { status: 404 });
+    const dir = accountDir(accountId);
+    const meta = await readJson(path.join(dir, 'account.json'));
+    if (!meta) throw Object.assign(new Error('Account not found'), { status: 404 });
+    // Best effort: let the provider's CLI sign out (revokes where supported), then forget the home.
+    const tool = OFFICIAL[meta.provider];
+    if (tool && officialAvailable[meta.provider]) {
+      await run(meta.provider === 'claude' ? ['auth', 'logout'] : ['logout'], { command: tool.bin, env: accountEnv(meta.provider, dir), timeout: 20_000 }).catch(() => {});
+    }
+    await fs.rm(dir, { recursive: true, force: true });
+    invalidate();
+  }
+
+  async function renameLoginAccount(accountId, label) {
+    if (!ACCOUNT_ID.test(String(accountId || ''))) throw Object.assign(new Error('Account not found'), { status: 404 });
+    const file = path.join(accountDir(accountId), 'account.json');
+    const meta = await readJson(file);
+    if (!meta) throw Object.assign(new Error('Account not found'), { status: 404 });
+    await fs.writeFile(file, JSON.stringify({ ...meta, label: String(label || '').trim().slice(0, 80) }), { mode: 0o600 });
+    invalidate();
+  }
+
+  // Claude access tokens are short-lived. Let Claude Code renew its own login ahead of expiry, so CodexBar always
+  // reads a fresh token and never has to rotate the refresh token behind Claude Code's back.
+  async function keepFresh(account) {
+    if (account.provider !== 'claude' || !account.expiresAt || !officialAvailable.claude) return;
+    if (account.expiresAt - Date.now() > 30 * 60 * 1000) return;
+    await run(['auth', 'status'], { command: claudeBin, env: accountEnv('claude', accountDir(account.id)), timeout: 30_000 }).catch(() => {});
+  }
+
+  async function fetchLoginAccount(account) {
+    const dir = accountDir(account.id);
+    await keepFresh(account);
+    if (!(await fs.stat(path.join(dir, 'codexbar.json')).catch(() => null))) await writeAccountConfig(account.provider, dir);
+    const result = await run(['usage', '--json', '--status', '--provider', account.provider], { env: accountEnv(account.provider, dir) });
+    const parsed = parseJson(result.stdout);
+    const found = Array.isArray(parsed) ? parsed.flat() : parsed && typeof parsed === 'object' ? [parsed] : [];
+    if (!found.length) return [{ provider: account.provider, error: { message: cleanError(result.stderr) || `exit ${result.code}` } }];
+    return found.map((entry) => ({ ...entry, account: account.label || entry.usage?.identity?.accountEmail || entry.usage?.accountEmail || OFFICIAL[account.provider].name, loginAccountId: account.id }));
+  }
+
   // Only what the usage window needs: no credentials, no raw upstream bodies.
   function slimWindow(window) {
     if (!window || typeof window !== 'object') return null;
@@ -395,6 +571,7 @@ export function createCodexBar({
     return {
       provider: entry.provider,
       account: entry.account || null,
+      loginAccountId: entry.loginAccountId || null,
       source: entry.source || null,
       error: entry.error ? cleanError(entry.error.message || entry.error) : null,
       email: identity.accountEmail || u.accountEmail || null,
@@ -428,8 +605,10 @@ export function createCodexBar({
     // active account only) plus one `--all-accounts` call per provider with several token accounts.
     if (active.length > multi.size) jobs.push(run(['usage', '--json', '--status']).then((result) => ({ result, skip: multi })));
     for (const id of multi) jobs.push(run(['usage', '--json', '--status', '--provider', id, '--all-accounts']).then((result) => ({ result, skip: null })));
+    const signedIn = (await loginAccounts()).filter((account) => account.connected);
     const results = await Promise.all(jobs);
     const entries = [];
+    for (const batch of await Promise.all(signedIn.map((account) => fetchLoginAccount(account).catch((error) => [{ provider: account.provider, account: account.label, error: { message: error.message } }])))) entries.push(...batch);
     let lastError = null;
     for (const { result, skip } of results) {
       const parsed = parseJson(result.stdout);
@@ -439,7 +618,7 @@ export function createCodexBar({
     }
     const names = new Map(list.map((provider) => [provider.id, provider.name]));
     const slim = entries.filter((entry) => entry && entry.provider).map((entry) => ({ ...slimEntry(entry), name: names.get(entry.provider) || entry.provider }));
-    usage = { providers: slim, updatedAt: new Date().toISOString(), error: slim.length ? null : lastError, enabledCount: active.length, version };
+    usage = { providers: slim, updatedAt: new Date().toISOString(), error: slim.length ? null : lastError, enabledCount: active.length + signedIn.length, version };
     return usage;
   }
 
@@ -473,6 +652,11 @@ export function createCodexBar({
     loginState,
     cancelLogin,
     stdinLogin,
+    startOfficialLogin,
+    submitLoginCode,
+    removeLoginAccount,
+    renameLoginAccount,
+    loginAccounts,
     _internals: { slimEntry, cleanError, parseJson },
   };
 }
