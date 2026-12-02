@@ -648,8 +648,9 @@ a.port:hover { background: #316ac5; color: white; }
 .ai-pace.warn { color: #8a5a00; }
 .ai-pace.bad { color: #b3261e; font-weight: 700; }
 .ai-spark-wrap { flex: none; line-height: 0; }
-.ai-spark { background: #000; border: 1px solid #808080; }
-.ai-spark path { fill: none; stroke: #28f028; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+.ai-spark { background: #fff; border: 1px solid #7f9db9; }
+.ai-spark-area { fill: #dce7fb; stroke: none; }
+.ai-spark-line { fill: none; stroke: #2c5fc9; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
 .ai-plan { margin-left: auto; padding: 0 6px; border: 1px solid #7f9db9; border-radius: 8px; background: linear-gradient(#fff, #e3ecfb); color: #0b3fa8; font-size: 10px; font-weight: 700; line-height: 15px; }
 .ai-card legend { width: calc(100% - 4px); }
 .ai-ident { margin-top: -4px; font-size: 11px; color: var(--muted); }

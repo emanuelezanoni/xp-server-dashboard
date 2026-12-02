@@ -129,14 +129,16 @@ export function setupAi(ctx, core) {
     }
     const pace = core.paceText(window);
     const series = ai.spark?.series?.find((item) => item.key === sparkKey(entry, window));
-    const spark = series ? core.sparkline(series.points, { since: ai.spark.since, now: Math.floor(Date.now() / 1000) }) : '';
+    const nowSec = Math.floor(Date.now() / 1000);
+    const spark = series ? core.sparkline(series.points, { since: ai.spark.since, now: nowSec }) : '';
+    const sparkTitle = spark ? core.sparkSpanText(series.points, ai.spark.since, nowSec) : '';
     const absolute = window.resetsAt ? new Date(window.resetsAt).toLocaleString() : window.resetDescription || '';
     const quota = window.quotaLimit ? ` · ${Math.round((window.quotaLimit * (window.usedPercent || 0)) / 100)} / ${window.quotaLimit}${window.quotaUnit ? ` ${window.quotaUnit}` : ''}` : '';
     return `<div class="ai-row">
       <span class="ai-row-name" title="${attr(core.windowSpan(window) ? `${core.windowSpan(window)} window` : '')}">${escapeHtml(core.windowName(window))}</span>
       ${core.meter(window.usedPercent, { expected: window.pace?.expectedUsedPercent, show: prefs.bars })}
       <span class="ai-row-pct">${escapeHtml(core.percentText(window.usedPercent, prefs.bars))}</span>
-      <span class="ai-row-sub"><span class="ai-row-text">${pace ? `<span class="ai-pace ${pace.tone}">${escapeHtml(pace.text)}</span>` : ''}<span class="ai-reset" title="${attr(absolute)}">${escapeHtml(core.resetText(window, prefs.resetStyle))}${escapeHtml(quota)}</span></span>${spark ? `<span class="ai-spark-wrap" title="Last 24 hours">${spark}</span>` : ''}</span>
+      <span class="ai-row-sub"><span class="ai-row-text">${pace ? `<span class="ai-pace ${pace.tone}">${escapeHtml(pace.text)}</span>` : ''}<span class="ai-reset" title="${attr(absolute)}">${escapeHtml(core.resetText(window, prefs.resetStyle))}${escapeHtml(quota)}</span></span>${spark ? `<span class="ai-spark-wrap" title="${attr(sparkTitle)}">${spark}</span>` : ''}</span>
     </div>`;
   }
 

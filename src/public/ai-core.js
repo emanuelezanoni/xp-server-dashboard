@@ -145,17 +145,30 @@ export function tightest(usage) {
   return best;
 }
 
-// Tiny inline SVG history line (used % over time).
-export function sparkline(points, { width = 90, height = 18, since = null, now = null } = {}) {
+// Tiny inline SVG history line (used % over time). Returns '' until the history covers at least
+// minSpan seconds: a few minutes of data squeezed against the right edge of a 24 h box is just noise.
+// The x axis starts at the first sample (capped at `since`), so a fresh history fills the box.
+export function sparkline(points, { width = 90, height = 18, since = null, now = null, minSpan = 3600 } = {}) {
   if (!points || points.length < 2) return '';
-  const t0 = since ?? points[0][0];
+  const t0 = Math.max(since ?? points[0][0], points[0][0]);
   const t1 = now ?? points.at(-1)[0];
-  const span = Math.max(1, t1 - t0);
-  const xy = points.map(([t, v]) => [((t - t0) / span) * width, height - 1 - (Math.max(0, Math.min(100, v)) / 100) * (height - 2)]);
+  if (t1 - t0 < minSpan) return '';
+  const span = t1 - t0;
+  const xy = points.filter(([t]) => t >= t0).map(([t, v]) => [((t - t0) / span) * width, height - 1 - (Math.max(0, Math.min(100, v)) / 100) * (height - 2)]);
+  if (xy.length < 2) return '';
   let d = `M${xy[0][0].toFixed(1)},${xy[0][1].toFixed(1)}`;
   for (let i = 1; i < xy.length; i += 1) d += `H${xy[i][0].toFixed(1)}V${xy[i][1].toFixed(1)}`;
   d += `H${width}`;
-  return `<svg class="ai-spark" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" aria-hidden="true"><path d="${d}" /></svg>`;
+  const area = `${d}V${height}H${xy[0][0].toFixed(1)}Z`;
+  return `<svg class="ai-spark" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" aria-hidden="true"><path class="ai-spark-area" d="${area}" /><path class="ai-spark-line" d="${d}" /></svg>`;
+}
+
+// Human label for a sparkline's time span ("Last 24 hours", "Last 3 h").
+export function sparkSpanText(points, since, now) {
+  if (!points?.length) return '';
+  const t0 = Math.max(since ?? points[0][0], points[0][0]);
+  const hours = Math.round((now - t0) / 3600);
+  return hours >= 23 ? 'Last 24 hours' : `Last ${Math.max(1, hours)} h`;
 }
 
 // Task-Manager style history graph: black panel, green grid that scrolls with time, green step line,
