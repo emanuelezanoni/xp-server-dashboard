@@ -207,6 +207,7 @@ export function createCaddyIndex(sites, hostAddresses = []) {
   const local = new Set(['localhost', '127.0.0.1', '::1', 'host.docker.internal', ...hostAddresses.map((item) => String(item).toLowerCase())]);
   const byHostPort = new Map();
   const byContainer = new Map();
+  const byUpstreamName = new Map();
   const bySite = new Map();
   for (const site of sites) {
     bySite.set(site.host, site);
@@ -215,12 +216,14 @@ export function createCaddyIndex(sites, hostAddresses = []) {
       const map = onHost ? byHostPort : byContainer;
       const mapKey = onHost ? upstream.port : `${upstream.host}:${upstream.port}`;
       if (!map.has(mapKey)) map.set(mapKey, site.url);
+      if (!onHost && !net.isIP(upstream.host) && !byUpstreamName.has(upstream.host)) byUpstreamName.set(upstream.host, site.url);
     }
   }
   return {
     sites,
     forHostPort: (port) => byHostPort.get(Number(port)) || null,
-    // Container by name/compose service on its internal port, or by a published host port.
+    // Container by name/compose service on its internal port, or by a published host port; failing that,
+    // by name alone (reverse_proxy ledger:8000 for a container that publishes nothing).
     forContainer(container) {
       const names = [container.name, container.composeService].filter(Boolean).map((item) => item.toLowerCase());
       for (const port of container.ports || []) {
@@ -229,6 +232,10 @@ export function createCaddyIndex(sites, hostAddresses = []) {
           if (url) return url;
         }
         const url = byHostPort.get(port.public);
+        if (url) return url;
+      }
+      for (const name of names) {
+        const url = byUpstreamName.get(name);
         if (url) return url;
       }
       return null;

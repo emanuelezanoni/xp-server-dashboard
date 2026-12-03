@@ -107,8 +107,9 @@ export class ConfigStore {
 
 // iconRev changes when the favicon source changes, so browsers drop a cached /icons/site/<id>.
 export function publicService({ url, ...service }) {
-  // Server URLs stay private; a local service's URL points at the viewer's own device and the browser needs it to check it.
-  return { ...service, ...(service.local ? { url } : {}), iconRev: iconRevision({ ...service, url }) };
+  // Server URLs stay private. A local service's URL points at the viewer's own device and the browser needs it to
+  // check it; a bookmark is a public site anyway, and links straight to it.
+  return { ...service, ...(service.local || service.bookmark ? { url } : {}), iconRev: iconRevision({ ...service, url }) };
 }
 
 export function normalizeConfig(parsed) {
@@ -132,8 +133,11 @@ export function normalizeService(service) {
   const url = normalizeTargetUrl(requiredString(service.url, `url for ${id}`, 600), id);
   // Local = runs on the device the dashboard is opened from (http://localhost:8384): the browser opens and checks it,
   // the server never probes or proxies it. Explicit only: a native (non-Docker) install may list its own 127.0.0.1 apps.
-  const local = Boolean(service.local);
-  const proxy = Boolean(service.proxy) && !local;
+  // Bookmark = a website that is not part of this server (docs, webmail, a shop): listed under Favorites, never probed,
+  // proxied or matched to a container.
+  const bookmark = Boolean(service.bookmark);
+  const local = Boolean(service.local) && !bookmark;
+  const proxy = Boolean(service.proxy) && !local && !bookmark;
   const path = normalizeProxyPath(service.path || `/proxy/${id}/`, id);
   return {
     id,
@@ -141,12 +145,14 @@ export function normalizeService(service) {
     description: stringOr(service.description, '', 180),
     url,
     icon: normalizeIcon(service.icon),
-    category: stringOr(service.category, 'Services', 60),
-    container: normalizeContainer(service.container, id),
+    // For bookmarks the category is an optional folder inside Favorites.
+    category: stringOr(service.category, bookmark ? '' : 'Services', 60),
+    container: bookmark ? null : normalizeContainer(service.container, id),
+    bookmark,
     local,
     proxy,
     path,
-    statusPath: service.statusPath ? normalizeStatusPath(service.statusPath, id) : null,
+    statusPath: service.statusPath && !bookmark ? normalizeStatusPath(service.statusPath, id) : null,
     accent: normalizeAccent(service.accent),
   };
 }
@@ -156,7 +162,7 @@ function denormalizeConfig(config) {
     title: config.title,
     subtitle: config.subtitle,
     theme: config.theme,
-    services: config.services.map((service) => Object.fromEntries(Object.entries(service).filter(([key, value]) => value !== null && value !== '' && !(key === 'local' && !value)))),
+    services: config.services.map((service) => Object.fromEntries(Object.entries(service).filter(([key, value]) => value !== null && value !== '' && !((key === 'local' || key === 'bookmark') && !value)))),
   };
 }
 

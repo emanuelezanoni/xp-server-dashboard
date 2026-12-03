@@ -243,6 +243,14 @@ body[data-view="icons"] .local-badge { left: calc(50% + 11px); top: 45px; }
 .dot.down { background: radial-gradient(circle at 35% 30%, #ffb3ad, var(--down) 60%); animation: pulse 1.6s ease-in-out infinite; }
 .dot.warn { background: radial-gradient(circle at 35% 30%, #ffe39a, var(--warn) 60%); }
 @keyframes pulse { 50% { box-shadow: 0 0 0 3px rgba(224,50,43,.22); } }
+/* Bookmarks are never checked: a small gold star where the status dot would be. */
+.dot.bookmark {
+  width: 10px; height: 10px; border-radius: 0; box-shadow: none; background: linear-gradient(#ffe27a, #e8a800);
+  clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
+}
+.group.favorites .group-title { color: #8a5a00; border-image: linear-gradient(90deg, #e8c45a, rgba(232,196,90,0)) 1; }
+.fav-folder { font-style: normal; font-weight: 400; color: #a07a2a; }
+.service-form.is-bookmark .server-only { display: none; }
 
 /* Icons view: desktop-style big icons */
 body[data-view="icons"] .tiles { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px 6px; }

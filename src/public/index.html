@@ -153,8 +153,9 @@
             </div>
             <label>Description <input name="description" maxlength="180" placeholder="Movies and shows" /></label>
             <label>URL <input name="url" required type="url" placeholder="https://jellyfin.example.net" /></label>
-            <label class="checkbox" title="For apps running on the computer you open the dashboard from (e.g. http://localhost:8384). The server does not check them; your browser does."><input name="local" type="checkbox" /> <img class="inline-icon" src="/assets/this-device.svg" alt="" /> Runs on this device (not on the server)</label>
-            <label>Category <input name="category" maxlength="60" placeholder="Media" list="categoryList" /></label>
+            <label class="checkbox" title="A website that is not part of your server (docs, webmail, a shop…). Listed under Favorites, never status-checked."><input name="bookmark" type="checkbox" /> ⭐ Bookmark: a site that is not on my server</label>
+            <label class="checkbox server-only" title="For apps running on the computer you open the dashboard from (e.g. http://localhost:8384). The server does not check them; your browser does."><input name="local" type="checkbox" /> <img class="inline-icon" src="/assets/this-device.svg" alt="" /> Runs on this device (not on the server)</label>
+            <label id="categoryLabel">Category <input name="category" maxlength="60" placeholder="Media" list="categoryList" /></label>
           </fieldset>
           <fieldset class="icon-picker">
             <legend>Icon</legend>
@@ -186,7 +187,7 @@
             </div>
             <div class="icon-result"><span id="iconResultIcon" class="svc-icon small"></span><span id="iconResult" role="status">…</span></div>
           </fieldset>
-          <fieldset>
+          <fieldset class="server-only">
             <legend>Advanced</legend>
             <div class="form-row">
               <label>Docker container <input name="container" maxlength="128" placeholder="auto-detect" list="containerList" /></label>
@@ -210,6 +211,7 @@
       </div>
       <datalist id="categoryList"></datalist>
       <datalist id="containerList"></datalist>
+      <datalist id="folderList"></datalist>
     </section>
 
     <!-- Server Apps: Docker containers + host apps -->

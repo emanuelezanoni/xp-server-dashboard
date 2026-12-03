@@ -29,6 +29,8 @@ The goal is to stop memorizing `ip:port` pairs without touching real server conf
 
 The dashboard never gets the Docker socket. A [docker-socket-proxy](https://github.com/Tecnativa/docker-socket-proxy) sidecar exposes only `GET /containers` and `GET /info` and refuses every write (`POST=0`); the dashboard reaches it on an internal network via `DOCKER_HOST=tcp://docker-proxy:2375`. [`deploy/docker-compose.yml`](deploy/docker-compose.yml) has it wired in; for local builds use `docker compose --profile docker up` and set `DOCKER_HOST` in `.env`.
 
+A container is offered for adoption when it has something to open: a published TCP port, an `xp.url` label, or a Caddy site in front of it. With `CADDYFILE` mounted, a container that publishes no port at all (a web app reachable only through Caddy, e.g. `reverse_proxy ledger:8090`) is matched by name and adopted with its HTTPS subdomain.
+
 Services are matched to containers by `container:` (explicit), then by container name, Compose service name, image name, or a `<id>_`/`<id>-` prefix. Optional container labels:
 
 ```yaml
@@ -228,6 +230,7 @@ Fields:
 - `statusPath`: optional path appended to `url` for the status probe (e.g. `/health`). Any HTTP answer below 500 counts as up.
 - Order: tiles, groups and the Start menu are arranged by name by default. `theme.sort: manual` keeps the catalog order (▲▼ in the Service Manager) instead; each browser can switch in View → Arrange. Pinned Start menu items are always the first 8 of the catalog.
 - `local: true`: the app runs on the device you open the dashboard from (e.g. Syncthing at `http://127.0.0.1:8384`), not on the server. The server never probes or proxies it; your browser checks it instead (green if it answers, grey otherwise, never red) and the tile gets a 💻 badge. Local apps do not count in the server health totals. Browsers may block the check (Safari blocks `http://localhost` from an HTTPS page; recent Chrome may ask once for local-network access), which only leaves the dot grey.
+- `bookmark: true`: a website that is not part of the server (docs, webmail, a shop). Listed under ⭐ Favorites (last section of the grid, its own entry in Places and the Start menu), linked straight to its URL, never probed, proxied or matched to a container, and left out of the health totals. For bookmarks `category` is an optional folder inside Favorites (`Favorites › Uni`). In the Service Manager: tick “Bookmark”.
 - `accent`: optional `#rrggbb` card color.
 
 `config/services.local.yaml` is gitignored on purpose. Keep real service names/URLs there; keep reusable examples in `config/services.example.yaml`.

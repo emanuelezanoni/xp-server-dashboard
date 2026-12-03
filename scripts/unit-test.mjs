@@ -97,6 +97,21 @@ upstream.close();
   assert.equal(publicService(normalizeService({ id: 'srv', name: 'Srv', url: 'http://100.111.1.120:8989' })).url, undefined, 'server URLs stay private');
 }
 assert.equal((await monitor.probe({ id: 'mine', url: 'http://192.0.2.1:8384', local: true })).state, 'local');
+// Bookmarks: sites that are not on this server. Never probed, proxied or tied to a container; the URL is public.
+{
+  const fav = normalizeService({ id: 'docs', name: 'Docs', url: 'https://docs.example.org', bookmark: true, proxy: true, local: true, container: 'x', statusPath: '/health' });
+  assert.equal(fav.bookmark, true);
+  assert.equal(fav.proxy, false, 'bookmarks are never proxied');
+  assert.equal(fav.local, false, 'a bookmark is not a local app');
+  assert.equal(fav.container, null);
+  assert.equal(fav.statusPath, null);
+  assert.equal(fav.category, '', 'no folder by default');
+  assert.equal(normalizeService({ id: 'f2', name: 'F2', url: 'https://x.org', bookmark: true, category: 'Uni' }).category, 'Uni');
+  assert.equal(normalizeService({ id: 'srv2', name: 'Srv', url: 'http://10.0.0.2' }).bookmark, false);
+  assert.equal(normalizeService({ id: 'srv3', name: 'Srv', url: 'http://10.0.0.2' }).category, 'Services', 'server default category unchanged');
+  assert.equal(publicService(fav).url, 'https://docs.example.org', 'bookmarks link straight to the site');
+  assert.equal((await monitor.probe(fav)).state, 'bookmark', 'bookmarks are never probed');
+}
 
 // A TLS certificate error means a server answered: self-signed admin UIs count as up; other errors stay down.
 const realFetch = globalThis.fetch;
@@ -223,6 +238,11 @@ try {
   assert.ok(overview.containers.find((c) => c.name === 'stack-web-1').suggestion, 'unlinked container is suggested');
   assert.equal(overview.containers.find((c) => c.name === 'secret').suggestion, null, 'xp.hide suppresses suggestions');
   assert.equal(overview.containers.find((c) => c.name === 'immich_redis').suggestion, null, 'containers without ports are not suggested');
+  // A container that publishes nothing but sits behind Caddy (reverse_proxy immich_redis:6379 here) is adoptable via its subdomain.
+  const viaCaddy = await client.overview([{ id: 'sonarr' }, { id: 'immich' }], { publicUrlFor: (c) => (c.name === 'immich_redis' ? 'https://cache.example.net' : null) });
+  const redis = viaCaddy.containers.find((c) => c.name === 'immich_redis');
+  assert.equal(redis.publicUrl, 'https://cache.example.net');
+  assert.equal(redis.suggestion?.url, 'https://cache.example.net', 'Caddy-only container is suggested with its subdomain');
   const states = await client.serviceStates([{ id: 'immich' }, { id: 'portainer' }]);
   assert.equal(states.immich.health, 'healthy');
   assert.equal(states.portainer.state, 'exited');
@@ -334,6 +354,8 @@ const caddyIndex = createCaddyIndex(sites, ['192.168.1.120']);
 assert.equal(caddyIndex.forHostPort(3000), 'https://adguard.example.net');
 assert.equal(caddyIndex.forHostPort(9999), null);
 assert.equal(caddyIndex.forContainer({ name: 'seerr', composeService: 'seerr', ports: [{ public: 5055, private: 5055 }] }), 'https://app.example.net');
+assert.equal(caddyIndex.forContainer({ name: 'seerr', composeService: 'seerr', ports: [] }), 'https://app.example.net', 'no published port: matched by upstream name');
+assert.equal(caddyIndex.forContainer({ name: 'other', composeService: 'seerr-db', ports: [] }), null);
 assert.deepEqual(caddyIndex.portsForUrl('https://adguard.example.net/'), [4430, 3000]);
 const taken = catalogPorts([{ id: 'adguard', url: 'https://adguard.example.net' }, { id: 'webmin', url: 'http://100.111.1.120:10000' }], caddyIndex);
 assert.deepEqual(taken.get(3000), ['adguard']);

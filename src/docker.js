@@ -114,12 +114,13 @@ export function guessCategory(container, services = []) {
   return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] || family;
 }
 
-export function suggestService(container, linkHost, services = []) {
+// publicUrl: the HTTPS subdomain Caddy serves the container on, if any (preferred over host:port).
+export function suggestService(container, linkHost, services = [], publicUrl = null) {
   const { labels } = container;
   const base = container.composeService || container.name;
   const id = (labels.service || base).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'service';
   const port = container.ports.find((item) => item.type === 'tcp');
-  let url = labels.url || null;
+  let url = labels.url || publicUrl || null;
   if (!url && port && linkHost) {
     const scheme = HTTPS_PORTS.has(port.private) || HTTPS_PORTS.has(port.public) ? 'https' : 'http';
     url = `${scheme}://${linkHost}:${port.public}`;
@@ -222,7 +223,9 @@ export function createDockerClient({ dockerHost = process.env.DOCKER_HOST, linkH
   }
 
   // Joins the catalog with live containers: who runs what, and which containers are not on the dashboard yet.
-  async function overview(services) {
+  // publicUrlFor(container): its Caddy subdomain or null. A container reachable only through Caddy
+  // (no published port, e.g. a web app on the proxy network) is still worth adopting.
+  async function overview(services, { publicUrlFor = () => null } = {}) {
     const current = await state();
     const linked = new Map();
     const byService = {};
@@ -233,14 +236,19 @@ export function createDockerClient({ dockerHost = process.env.DOCKER_HOST, linkH
       if (!linked.has(container.name)) linked.set(container.name, []);
       linked.get(container.name).push(service.id);
     }
-    const containers = current.containers.map((container) => ({
-      ...container,
-      services: linked.get(container.name) || [],
-      // Only containers with something to open (a published TCP port or an xp.url label) are worth adopting.
-      suggestion: linked.has(container.name) || container.hidden || !(container.labels.url || container.ports.some((port) => port.type === 'tcp'))
-        ? null
-        : suggestService(container, linkHost, services),
-    }));
+    const containers = current.containers.map((container) => {
+      const publicUrl = publicUrlFor(container) || null;
+      // Only containers with something to open (a published TCP port, a Caddy subdomain or an xp.url label) are worth adopting.
+      const openable = container.labels.url || publicUrl || container.ports.some((port) => port.type === 'tcp');
+      return {
+        ...container,
+        ...(publicUrl ? { publicUrl } : {}),
+        services: linked.get(container.name) || [],
+        suggestion: linked.has(container.name) || container.hidden || !openable
+          ? null
+          : suggestService(container, linkHost, services, publicUrl),
+      };
+    });
     return { enabled: current.enabled, error: current.error || null, stale: Boolean(current.stale), info: current.info, linkHost: linkHost || null, containers, byService };
   }
 

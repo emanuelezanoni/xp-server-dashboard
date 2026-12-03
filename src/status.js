@@ -17,6 +17,8 @@ export function createStatusMonitor(configStore, { intervalMs = 30000, timeoutMs
   async function probe(service) {
     // Local services live on the viewer's device: only the browser can check them.
     if (service.local) return { state: 'local', checkedAt: Date.now() };
+    // Bookmarks point at sites elsewhere on the internet: not this server's business to watch.
+    if (service.bookmark) return { state: 'bookmark', checkedAt: Date.now() };
     const started = Date.now();
     const target = service.url + (service.statusPath || '');
     try {

@@ -136,8 +136,18 @@ document.addEventListener('error', (event) => {
 
 /* ---------------------------------------------------------------- status helpers */
 
+// Favorites: links to sites that are not on this server. Never checked, never counted in the server's health.
+const FAVORITES = '@favorites';
+const isBookmark = (service) => Boolean(service?.bookmark);
+const serverServices = () => state.services.filter((service) => !service.bookmark);
+const bookmarkServices = () => state.services.filter(isBookmark);
+const hostLabel = (url) => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; } };
+
 function statusOf(id) {
   const entry = state.status[id] || {};
+  if (entry.state === 'bookmark' || isBookmark(state.services.find((service) => service.id === id))) {
+    return { level: 'bookmark', entry: { ...entry, bookmark: true }, container: null };
+  }
   if (entry.state === 'local') {
     // Probed by this browser, never by the server: green if it answered, grey otherwise (never red).
     const probe = state.localProbe[id] || {};
@@ -153,6 +163,7 @@ function statusOf(id) {
 function statusLabel(id) {
   const { level, entry, container } = statusOf(id);
   const parts = [];
+  if (entry.bookmark) return hostLabel(state.services.find((service) => service.id === id)?.url) || 'Bookmark';
   if (entry.local) parts.push(level === 'up' ? 'On this device' : level === 'local' ? 'This device · not answering' : 'This device · checking…');
   else if (level === 'up') parts.push(entry.ms != null ? `Online · ${entry.ms} ms` : 'Online');
   else if (level === 'warn') parts.push('Unhealthy');
@@ -164,6 +175,7 @@ function statusLabel(id) {
 function statusTitle(id) {
   const { level, entry, container } = statusOf(id);
   const lines = [];
+  if (entry.bookmark) return `Bookmark: ${state.services.find((service) => service.id === id)?.url || ''}\nNot on this server, so not checked.`;
   if (entry.local) return `Runs on the device you are browsing from: checked by this browser, not by the server.\n${level === 'up' ? 'Answered' : 'No answer (not running here, or the browser blocked the check)'}${entry.ms != null && level === 'up' ? ` · ${entry.ms} ms` : ''}`;
   if (entry.state) lines.push(`HTTP probe: ${entry.state}${entry.code ? ` (${entry.code})` : ''}${entry.error ? ` · ${entry.error}` : ''}${entry.ms != null ? ` · ${entry.ms} ms` : ''}`);
   if (container) lines.push(`Container: ${container.state}${container.health ? ` (${container.health})` : ''}`);
@@ -185,7 +197,7 @@ function arranged(services) {
   return sortMode() === 'name' ? [...services].sort((a, b) => byName(a.name, b.name)) : services;
 }
 
-const statusRank = { down: 0, warn: 1, local: 2, unknown: 3, up: 4 };
+const statusRank = { down: 0, warn: 1, local: 2, unknown: 3, up: 4, bookmark: 5 };
 const rankOf = (service) => statusRank[statusOf(service.id).level] ?? 3;
 
 // `presorted`: the list is already in display order (visibleServices), keep it as is inside each group.
@@ -205,11 +217,15 @@ function arrangedGroups(services, presorted = false) {
 
 function visibleServices() {
   const q = state.query.trim().toLowerCase();
-  let list = arranged(state.services.filter((service) => state.category === 'All' || (service.category || 'Services') === state.category));
+  let list = arranged(state.services.filter((service) => {
+    if (state.category === 'All') return true;
+    if (state.category === FAVORITES) return isBookmark(service);
+    return !isBookmark(service) && (service.category || 'Services') === state.category;
+  }));
   if (q) {
     const terms = q.split(/\s+/);
     list = list.filter((service) => {
-      const hay = `${service.name} ${service.id} ${service.description || ''} ${service.category || ''}`.toLowerCase();
+      const hay = `${service.name} ${service.id} ${service.description || ''} ${service.category || ''} ${isBookmark(service) ? `favorites bookmark ${hostLabel(service.url)}` : ''}`.toLowerCase();
       return terms.every((term) => hay.includes(term));
     });
   }
@@ -218,6 +234,7 @@ function visibleServices() {
 }
 
 function serviceHref(service) {
+  if (isBookmark(service) && service.url) return service.url;
   return service.proxy ? service.path : `/go/${encodeURIComponent(service.id)}`;
 }
 
@@ -248,10 +265,10 @@ function detailsHtml(list) {
         return `<tr data-id="${attr(service.id)}" data-level="${attr(level)}">
           <td><a href="${attr(serviceHref(service))}"${target}>${iconHtml(service, 'svc-icon small')}${escapeHtml(service.name)}</a></td>
           <td>${escapeHtml(service.description || '')}</td>
-          <td>${escapeHtml(service.category || 'Services')}</td>
+          <td>${escapeHtml(isBookmark(service) ? ['Favorites', service.category].filter(Boolean).join(' › ') : service.category || 'Services')}</td>
           <td class="td-status" title="${attr(statusTitle(service.id))}"><i class="dot ${attr(level)}"></i>${escapeHtml(statusLabel(service.id).split(' · ')[0])}</td>
           <td class="td-ms">${entry.ms != null && level !== 'down' ? `${entry.ms} ms` : '—'}</td>
-          <td>${service.local ? 'This device' : service.proxy ? 'Proxied' : 'Link'}</td>
+          <td>${isBookmark(service) ? 'Bookmark' : service.local ? 'This device' : service.proxy ? 'Proxied' : 'Link'}</td>
         </tr>`;
       }).join('')}</tbody>
     </table>`;
@@ -263,15 +280,28 @@ function renderServices() {
   if (!list.length) {
     el.grid.innerHTML = state.query
       ? `<div class="empty-state"><span class="empty-icon">🔍</span><strong>No results for “${escapeHtml(state.query)}”.</strong><span>Clippy searched everywhere. Even behind the sofa.</span></div>`
-      : '<div class="empty-state"><span class="empty-icon">📭</span><strong>No shortcuts here.</strong><span>Add one from the Service Manager, or adopt one from Server Apps.</span></div>';
+      : state.category === FAVORITES
+        ? '<div class="empty-state"><span class="empty-icon">⭐</span><strong>No favorites yet.</strong><span>Service Manager → New, tick “Bookmark”, paste any website. No status checks, just a link.</span></div>'
+        : '<div class="empty-state"><span class="empty-icon">📭</span><strong>No shortcuts here.</strong><span>Add one from the Service Manager, or adopt one from Server Apps.</span></div>';
   } else if (prefs.view === 'details') {
     el.grid.innerHTML = detailsHtml(list);
-  } else if (prefs.group && state.category === 'All' && !state.query) {
-    el.grid.innerHTML = arrangedGroups(list, true).map(([name, items]) => `
-      <section class="group">
-        <h2 class="group-title"><span>${escapeHtml(name)}</span><small>${items.length}</small></h2>
+  } else if (prefs.group && (state.category === 'All' || state.category === FAVORITES) && !state.query) {
+    // Server groups first, then Favorites (one section per bookmark folder), always last.
+    const group = (title, items, cls = '') => `
+      <section class="group${cls}">
+        <h2 class="group-title"><span>${title}</span><small>${items.length}</small></h2>
         <div class="tiles">${items.map(tileHtml).join('')}</div>
-      </section>`).join('');
+      </section>`;
+    const favs = list.filter(isBookmark);
+    const folders = new Map();
+    for (const service of favs) {
+      const key = service.category || '';
+      if (!folders.has(key)) folders.set(key, []);
+      folders.get(key).push(service);
+    }
+    const favGroups = [...folders].sort((a, b) => Boolean(a[0]) - Boolean(b[0]) || byName(a[0], b[0]));
+    el.grid.innerHTML = arrangedGroups(list.filter((service) => !isBookmark(service)), true).map(([name, items]) => group(escapeHtml(name), items)).join('')
+      + favGroups.map(([folder, items]) => group(`⭐ Favorites${folder ? ` <i class="fav-folder">› ${escapeHtml(folder)}</i>` : ''}`, items, ' favorites')).join('');
   } else {
     el.grid.innerHTML = `<div class="tiles">${list.map(tileHtml).join('')}</div>`;
   }
@@ -301,26 +331,29 @@ function patchStatus() {
 
 function renderPlaces() {
   const counts = new Map();
-  for (const service of state.services) {
+  for (const service of serverServices()) {
     const key = service.category || 'Services';
     counts.set(key, (counts.get(key) || 0) + 1);
   }
-  const down = (key) => state.services.filter((s) => (key === 'All' || (s.category || 'Services') === key) && statusOf(s.id).level === 'down').length;
-  const entries = [['All', state.services.length], ...[...counts].sort((a, b) => a[0].localeCompare(b[0]))];
+  const down = (key) => serverServices().filter((s) => (key === 'All' || (s.category || 'Services') === key) && statusOf(s.id).level === 'down').length;
+  const favCount = bookmarkServices().length;
+  const entries = [['All', state.services.length], ...[...counts].sort((a, b) => a[0].localeCompare(b[0])), [FAVORITES, favCount]];
+  const label = (name) => (name === 'All' ? 'All services' : name === FAVORITES ? 'Favorites' : name);
+  const glyph = (name) => (name === 'All' ? '🗂️' : name === FAVORITES ? '⭐' : '📁');
   el.places.innerHTML = entries.map(([name, count]) => {
-    const d = down(name);
-    return `<button type="button" class="tp-link place ${state.category === name ? 'active' : ''}" data-category="${attr(name)}">
-      <span>${name === 'All' ? '🗂️' : '📁'}</span>${escapeHtml(name === 'All' ? 'All services' : name)}
+    const d = name === FAVORITES ? 0 : down(name);
+    return `<button type="button" class="tp-link place ${state.category === name ? 'active' : ''}${name === FAVORITES ? ' place-fav' : ''}" data-category="${attr(name)}">
+      <span>${glyph(name)}</span>${escapeHtml(label(name))}
       <em>${d ? `<b class="down-count" title="${d} offline">${d}</b>` : ''}${count}</em>
     </button>`;
   }).join('');
-  $('#smCategories').innerHTML = entries.slice(1).map(([name, count]) => `
-    <button type="button" class="sm-item" data-category="${attr(name)}"><span>📁</span>${escapeHtml(name)} <em>${count}</em></button>`).join('');
+  $('#smCategories').innerHTML = entries.slice(1).filter(([name, count]) => name !== FAVORITES || count).map(([name, count]) => `
+    <button type="button" class="sm-item" data-category="${attr(name)}"><span>${glyph(name)}</span>${escapeHtml(label(name))} <em>${count}</em></button>`).join('');
 }
 
 function renderHealth() {
   // Server health: apps on the viewer's own device do not count.
-  const ids = state.services.filter((s) => !s.local).map((s) => s.id);
+  const ids = state.services.filter((s) => !s.local && !s.bookmark).map((s) => s.id);
   const levels = ids.map((id) => statusOf(id).level);
   const up = levels.filter((l) => l === 'up').length;
   const down = levels.filter((l) => l === 'down').length;
@@ -342,10 +375,12 @@ function renderHealth() {
 }
 
 function renderStartMenu() {
-  const pinned = state.services.slice(0, 8);
+  const pinned = serverServices().slice(0, 8);
   const item = (service) => `<a class="sm-item" data-id="${attr(service.id)}" href="${attr(serviceHref(service))}" ${service.proxy ? '' : 'target="_blank" rel="noreferrer"'}>${iconHtml(service, 'svc-icon small')}<span><strong>${escapeHtml(service.name)}</strong><small>${escapeHtml(service.description || '')}</small></span><i class="dot ${statusOf(service.id).level}"></i></a>`;
   $('#smPinned').innerHTML = pinned.map(item).join('');
-  $('#smAll').innerHTML = arrangedGroups(state.services).map(([name, items]) => `<div class="sm-group-title">${escapeHtml(name)}</div>${items.map(item).join('')}`).join('');
+  const favs = arranged(bookmarkServices());
+  $('#smAll').innerHTML = arrangedGroups(serverServices()).map(([name, items]) => `<div class="sm-group-title">${escapeHtml(name)}</div>${items.map(item).join('')}`).join('')
+    + (favs.length ? `<div class="sm-group-title">⭐ Favorites</div>${favs.map(item).join('')}` : '');
 }
 
 function renderAll() {
@@ -384,8 +419,9 @@ async function loadConfig() {
   $$('[data-ai]').forEach((node) => { node.hidden = !state.aiEnabled; });
   if (theme.clippy === false) prefs.clippy = false;
   el.clippy.hidden = !prefs.clippy;
-  $('#categoryList').innerHTML = [...new Set(state.services.map((s) => s.category || 'Services'))].map((c) => `<option value="${attr(c)}"></option>`).join('');
-  if (!state.services.some((s) => (s.category || 'Services') === state.category)) state.category = 'All';
+  $('#categoryList').innerHTML = [...new Set(serverServices().map((s) => s.category || 'Services'))].map((c) => `<option value="${attr(c)}"></option>`).join('');
+  $('#folderList').innerHTML = [...new Set(bookmarkServices().map((s) => s.category).filter(Boolean))].map((c) => `<option value="${attr(c)}"></option>`).join('');
+  if (state.category !== FAVORITES && !serverServices().some((s) => (s.category || 'Services') === state.category)) state.category = 'All';
   renderAll();
   renderTaskButtons();
 }
@@ -474,7 +510,7 @@ async function loadHost(fresh = false) {
 function updateDiscoverySummary() {
   const containers = state.docker?.containers || [];
   const running = containers.filter((c) => c.state === 'running').length;
-  const unlisted = containers.filter((c) => c.suggestion && c.state === 'running' && c.ports.length).length
+  const unlisted = containers.filter((c) => c.suggestion && c.state === 'running' && (c.ports.length || c.publicUrl)).length
     + (state.host?.services || []).filter((h) => h.suggestion).length;
   const parts = [];
   if (state.docker) parts.push(state.docker.error ? `🐳 Docker: ${state.docker.error}` : `🐳 ${running}/${containers.length} containers running`);
@@ -492,7 +528,7 @@ function updateDiscoverySummary() {
 function notifyTransitions(previous, next) {
   const changes = [];
   for (const service of state.services) {
-    if (service.local) continue;
+    if (service.local || service.bookmark) continue;
     const before = previous[service.id]?.state;
     const after = next[service.id]?.state;
     if (before && after && before !== after && before !== 'unknown' && after !== 'unknown') changes.push([service, after]);
@@ -523,6 +559,7 @@ const TIPS = [
   'Saving in the Service Manager makes a YAML backup first. Undo by archaeology.',
   'Right-click a shortcut (or long-press it, or hit its ⚙️) to jump straight to its settings.',
   'Problems first (View menu) floats offline services to the top.',
+  'Favorites holds sites that are not on your server: Service Manager → New → tick Bookmark. No status checks, just links.',
   'It looks like you are hovering over a paperclip. Bold choice.',
 ];
 let tipIndex = 0;
@@ -539,7 +576,7 @@ function greetWithStatus() {
   const down = state.services.filter((s) => statusOf(s.id).level === 'down');
   if (down.length === 1) clippySay(`It looks like ${down[0].name} is not answering. Everything else is fine. Probably.`, [['Show it', 'show-problems']]);
   else if (down.length > 1) clippySay(`It looks like ${down.length} services are down. Would you like to see them?`, [['Show problems', 'show-problems']]);
-  else if (state.services.some((s) => !s.local)) clippySay(`All ${state.services.filter((s) => !s.local).length} server services are up. Suspicious. Enjoy it while it lasts.`);
+  else if (state.services.some((s) => !s.local && !s.bookmark)) clippySay(`All ${state.services.filter((s) => !s.local && !s.bookmark).length} server services are up. Suspicious. Enjoy it while it lasts.`);
 }
 
 /* ---------------------------------------------------------------- window manager */
@@ -830,7 +867,7 @@ document.addEventListener('keydown', (event) => {
 /* ---------------------------------------------------------------- service manager */
 
 function blankService() {
-  return { id: '', name: '', description: '', url: '', icon: '', category: 'Services', container: '', local: false, proxy: false, path: '', statusPath: '', accent: '' };
+  return { id: '', name: '', description: '', url: '', icon: '', category: 'Services', container: '', bookmark: false, local: false, proxy: false, path: '', statusPath: '', accent: '' };
 }
 
 async function openManager(prefill = null, editId = null) {
@@ -863,7 +900,7 @@ function renderAdminList() {
     .map((service) => `
     <button class="admin-service ${service.id === state.selectedId ? 'selected' : ''}" type="button" data-id="${attr(service.id)}">
       ${iconHtml(service, 'svc-icon small')}
-      <span><strong>${escapeHtml(service.name)}</strong><small>${escapeHtml(service.category || 'Services')} · ${service.local ? 'this device' : service.proxy ? 'proxied' : 'link'}</small></span>
+      <span><strong>${escapeHtml(service.name)}</strong><small>${service.bookmark ? `⭐ ${escapeHtml(['Favorites', service.category].filter(Boolean).join(' › '))}` : `${escapeHtml(service.category || 'Services')} · ${service.local ? 'this device' : service.proxy ? 'proxied' : 'link'}`}</small></span>
       <i class="dot ${statusOf(service.id).level}"></i>
     </button>`).join('') || '<p class="tp-muted">No matches.</p>';
 }
@@ -903,9 +940,12 @@ function selectService(id) {
 function formService() {
   const data = Object.fromEntries(new FormData(el.form).entries());
   data.id = el.form.elements.id.value.trim();
-  data.local = el.form.elements.local.checked;
-  data.proxy = el.form.elements.proxy.checked && !data.local;
+  data.bookmark = el.form.elements.bookmark.checked;
+  data.local = el.form.elements.local.checked && !data.bookmark;
+  data.proxy = el.form.elements.proxy.checked && !data.local && !data.bookmark;
   if (!data.local) delete data.local;
+  if (!data.bookmark) delete data.bookmark;
+  else for (const key of ['container', 'statusPath']) delete data[key];
   data.path = data.path || `/proxy/${data.id}/`;
   for (const key of ['icon', 'container', 'statusPath', 'accent', 'description']) if (!data[key]) delete data[key];
   return data;
@@ -1048,7 +1088,13 @@ el.form.addEventListener('input', (event) => {
   // Typing a localhost URL almost always means an app on this device: tick it (still editable).
   if (event.target.name === 'url' && isLoopbackUrl(event.target.value) && !isLoopbackUrl(state.lastUrl || '')) el.form.elements.local.checked = true;
   if (event.target.name === 'url') state.lastUrl = event.target.value;
-  if (event.target.name === 'url' || event.target.name === 'local') syncLocalField();
+  if (event.target.name === 'bookmark') {
+    // Server categories mean nothing for a bookmark (and vice versa): swap the default.
+    const category = el.form.elements.category;
+    if (event.target.checked && category.value === 'Services') category.value = '';
+    if (!event.target.checked && !category.value.trim()) category.value = 'Services';
+  }
+  if (['url', 'local', 'bookmark'].includes(event.target.name)) syncLocalField();
   setDirty(true);
   updatePreview();
 });
@@ -1062,13 +1108,23 @@ function isLoopbackUrl(value) {
   }
 }
 
-// Local apps are opened by the browser directly: they cannot be proxied.
+// Local apps are opened by the browser directly: they cannot be proxied. Bookmarks are plain links: no device,
+// container, status path or proxy, and the category becomes an optional Favorites folder.
 function syncLocalField() {
-  const { local, proxy, path } = el.form.elements;
+  const { bookmark, local, proxy, path, container, statusPath, category } = el.form.elements;
   const locked = !state.writesEnabled || state.saving;
-  if (local.checked) proxy.checked = false;
-  proxy.disabled = locked || local.checked;
-  path.disabled = locked || local.checked;
+  const fav = bookmark.checked;
+  if (fav) local.checked = false;
+  if (local.checked || fav) proxy.checked = false;
+  local.disabled = locked || fav;
+  proxy.disabled = locked || local.checked || fav;
+  path.disabled = locked || local.checked || fav;
+  container.disabled = locked || fav;
+  statusPath.disabled = locked || fav;
+  el.form.classList.toggle('is-bookmark', fav);
+  category.setAttribute('list', fav ? 'folderList' : 'categoryList');
+  category.placeholder = fav ? 'none (optional folder)' : 'Media';
+  $('#categoryLabel').firstChild.textContent = fav ? 'Folder in Favorites ' : 'Category ';
 }
 
 /* Unsaved edits: Revert reloads the last saved version; switching or closing asks first. */

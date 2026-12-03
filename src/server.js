@@ -55,6 +55,8 @@ const aiMonitor = createAiMonitor({
   file: codexbar.enabled ? path.join(path.dirname(process.env.CODEXBAR_CONFIG || path.join(path.dirname(configStore.configPath), 'codexbar', 'config.json')), 'monitor.json') : '',
 });
 if (codexbar.enabled) await aiMonitor.start().catch((error) => console.warn(`AI monitor unavailable: ${error.message}`));
+// Bookmarks are plain links to sites elsewhere: never matched to containers or host ports.
+const serverServices = () => configStore.get().services.filter((service) => !service.bookmark);
 const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
 const build = String(process.env.BUILD_SHA || '').slice(0, 12) || 'dev';
 const version = { version: pkg.version, build, startedAt: Date.now() };
@@ -94,7 +96,7 @@ app.get('/api/config', (_req, res) => {
 
 app.get('/api/status', async (_req, res) => {
   const snapshot = status.snapshot();
-  const containers = await docker.serviceStates(configStore.get().services).catch(() => ({}));
+  const containers = await docker.serviceStates(serverServices()).catch(() => ({}));
   for (const [id, container] of Object.entries(containers)) {
     if (snapshot.status[id]) snapshot.status[id] = { ...snapshot.status[id], container: { state: container.state, health: container.health } };
   }
@@ -140,16 +142,9 @@ app.use('/api/admin', auth.requireAdmin);
 app.get('/api/admin/docker', async (req, res) => {
   if (!docker.enabled) return res.json({ enabled: false, containers: [], byService: {} });
   if (req.query.fresh === '1') await docker.state({ fresh: true });
-  const overview = await docker.overview(configStore.get().services);
   // A container fronted by Caddy is adopted with its HTTPS subdomain rather than host:port.
   const { index: caddy } = await hostScan.caddyIndex();
-  for (const container of overview.containers) {
-    const publicUrl = caddy.forContainer(container);
-    if (!publicUrl) continue;
-    container.publicUrl = publicUrl;
-    if (container.suggestion && !container.labels.url) container.suggestion.url = publicUrl;
-  }
-  return res.json(overview);
+  return res.json(await docker.overview(serverServices(), { publicUrlFor: (container) => caddy.forContainer(container) }));
 });
 
 // Web UIs listening directly on the host (not in containers): port scan of the configured host + Caddyfile.
@@ -160,7 +155,7 @@ app.get('/api/admin/host', async (req, res) => {
     const current = await docker.state().catch(() => ({ containers: [] }));
     for (const container of current.containers || []) for (const port of container.ports) containerPorts.add(port.public);
   }
-  return res.json(await hostScan.overview(configStore.get().services, { containerPorts, fresh: req.query.fresh === '1' }));
+  return res.json(await hostScan.overview(serverServices(), { containerPorts, fresh: req.query.fresh === '1' }));
 });
 
 // Preview of a favicon before the service is saved. Admin-only: admins can already point services anywhere.
