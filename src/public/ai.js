@@ -573,31 +573,88 @@ export function setupAi(ctx, core) {
   gadget.className = 'desktop-gadget';
   gadget.hidden = true;
   gadget.setAttribute('aria-label', 'AI usage gadget');
-  gadget.innerHTML = `<header class="gd-title" title="Drag to move · double-click to roll up"><img src="/assets/ai-usage.svg" alt="" /><span>AI Usage</span>
-    <button type="button" data-gd="roll" title="Roll up / down">▴</button><button type="button" data-gd="popout" title="Open in its own window">⧉</button><button type="button" data-gd="close" title="Hide gadget (View menu brings it back)">×</button></header>
+  gadget.innerHTML = `<header class="titlebar gd-title" title="Drag to move, drop at a screen edge to dock · double-click to roll up">
+      <div class="titlebar-title"><img class="titlebar-img" src="/assets/ai-usage.svg" alt="" /><span>AI Usage</span></div>
+      <div class="window-buttons">
+        <button type="button" class="wb wb-rollup" data-gd="roll" aria-label="Roll up" title="Roll up"></button>
+        <button type="button" class="wb wb-popout" data-gd="popout" aria-label="Open in its own window" title="Open in its own window"></button>
+        <button type="button" class="wb wb-close" data-gd="close" aria-label="Hide gadget" title="Hide gadget (View menu brings it back)"></button>
+      </div>
+    </header>
     <div class="gd-body" title="Open AI Usage"></div>`;
   $('#desktop').append(gadget);
 
-  function placeGadget() {
+  /* Docking. The gadget sits in a column at a screen edge (right by default, like the Vista sidebar) and that column
+     is taken out of the work area: the main window, maximized or not, slides and narrows to keep clear of it.
+     Dropped away from the edges it floats freely over the desktop instead. When the screen cannot fit the column
+     next to a usable main window, the docked gadget steps aside; the tray icon keeps the numbers. */
+  const DOCK_GAP = 12;
+  const MIN_MAIN = 640;
+  const SNAP = 56;
+  const desktop = $('#desktop');
+  const phone = matchMedia('(max-width: 760px)');
+
+  function setDock(side, px) {
+    desktop.style.setProperty('--dock-left', side === 'left' ? `${px}px` : '0px');
+    desktop.style.setProperty('--dock-right', side === 'right' ? `${px}px` : '0px');
+    if (side) document.body.dataset.dock = side;
+    else delete document.body.dataset.dock;
+    gadget.classList.toggle('docked', Boolean(side));
+  }
+
+  // Saved position: { edge: 'left'|'right', y } when docked, { x, y } when floating, nothing = docked right at the top.
+  function gadgetPos() {
     const pos = prefs.aiGadgetPos;
+    if (pos && (pos.edge === 'left' || pos.edge === 'right')) return { edge: pos.edge, y: Number(pos.y) || 0 };
     if (pos && Number.isFinite(pos.x) && Number.isFinite(pos.y)) {
-      gadget.style.left = `${Math.min(window.innerWidth - 120, Math.max(0, pos.x))}px`;
-      gadget.style.top = `${Math.min(window.innerHeight - 80, Math.max(0, pos.y))}px`;
-      gadget.style.right = 'auto';
+      // Older builds saved only x/y: a gadget left against an edge counts as docked there.
+      if (pos.x + 260 > desktop.clientWidth - SNAP) return { edge: 'right', y: pos.y };
+      if (pos.x < SNAP) return { edge: 'left', y: pos.y };
+      return { x: pos.x, y: pos.y };
     }
+    return { edge: 'right', y: 0 };
+  }
+
+  function placeGadget() {
+    gadget.classList.remove('no-room');
+    // While the full AI window is open the gadget is hidden but keeps its column, so nothing behind the dialog jumps.
+    if (!(state.aiEnabled && prefs.aiGadget) || phone.matches) { setDock(null, 0); return; }
+    const width = desktop.clientWidth;
+    const height = desktop.clientHeight;
+    const gw = gadget.offsetWidth || 260;
+    const pad = parseFloat(getComputedStyle(desktop).paddingTop) || 0;
+    const pos = gadgetPos();
+    const top = Math.min(height - 40, Math.max(pos.edge ? pad : 0, pos.y));
+    gadget.style.right = 'auto';
+    gadget.style.top = `${top}px`;
+    if (!pos.edge) {
+      gadget.style.left = `${Math.min(width - 80, Math.max(0, pos.x))}px`;
+      setDock(null, 0);
+      return;
+    }
+    const reserve = gw + DOCK_GAP * 2;
+    if (width - reserve - pad < MIN_MAIN) {
+      gadget.classList.add('no-room');
+      setDock(null, 0);
+      return;
+    }
+    gadget.style.left = `${pos.edge === 'right' ? width - gw - DOCK_GAP : DOCK_GAP}px`;
+    setDock(pos.edge, reserve);
   }
 
   // The gadget is the AI window's mini mode: it steps aside while the full window is open.
   const aiWindowShown = () => isOpen('ai') && !win('ai').classList.contains('minimized');
   function renderGadget() {
     gadget.hidden = !(state.aiEnabled && prefs.aiGadget) || aiWindowShown();
-    if (gadget.hidden) return;
-    placeGadget();
+    if (gadget.hidden) { placeGadget(); return; }
     gadget.classList.toggle('rolled', Boolean(prefs.aiGadgetRolled));
-    $('[data-gd="roll"]', gadget).textContent = prefs.aiGadgetRolled ? '▾' : '▴';
+    const roll = $('[data-gd="roll"]', gadget);
+    roll.className = `wb ${prefs.aiGadgetRolled ? 'wb-rolldown' : 'wb-rollup'}`;
+    roll.title = roll.ariaLabel = prefs.aiGadgetRolled ? 'Roll down' : 'Roll up';
     const pick = core.tightest(ai.usage);
     $('.gd-title span', gadget).textContent = prefs.aiGadgetRolled && pick ? `AI · ${core.windowName(pick.window)} ${Math.round(pick.window.usedPercent)}%` : 'AI Usage';
     $('.gd-body', gadget).innerHTML = core.gadgetBody(ai.usage, p());
+    placeGadget();
   }
 
   function renderTray() {
@@ -640,16 +697,21 @@ export function setupAi(ctx, core) {
     const dy = event.clientY - rect.top;
     gadget.classList.add('dragging');
     const move = (e) => {
-      gadget.style.right = 'auto';
       gadget.style.left = `${Math.min(window.innerWidth - 80, Math.max(0, e.clientX - dx))}px`;
-      gadget.style.top = `${Math.min(window.innerHeight - 60, Math.max(0, e.clientY - dy))}px`;
+      gadget.style.top = `${Math.min(desktop.clientHeight - 40, Math.max(0, e.clientY - dy))}px`;
     };
     const up = () => {
       gadget.classList.remove('dragging');
-      prefs.aiGadgetPos = { x: parseFloat(gadget.style.left) || 0, y: parseFloat(gadget.style.top) || 0 };
-      savePrefs();
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
+      const x = parseFloat(gadget.style.left) || 0;
+      const y = parseFloat(gadget.style.top) || 0;
+      if (Math.abs(x - rect.left) < 3 && Math.abs(y - rect.top) < 3) return;
+      const gw = gadget.offsetWidth;
+      const edge = x + gw > desktop.clientWidth - SNAP ? 'right' : x < SNAP ? 'left' : null;
+      prefs.aiGadgetPos = edge ? { edge, y } : { x, y };
+      savePrefs();
+      placeGadget();
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
@@ -888,13 +950,14 @@ export function setupAi(ctx, core) {
 
   new MutationObserver(() => renderGadget()).observe(win('ai'), { attributes: true, attributeFilter: ['hidden', 'class'] });
   navigator.serviceWorker?.addEventListener?.('message', (event) => { if (event.data?.type === 'open-ai') openAi('events'); });
-  window.addEventListener('resize', () => { if (!gadget.hidden) placeGadget(); });
+  window.addEventListener('resize', placeGadget);
+  phone.addEventListener?.('change', placeGadget);
 
   /* ------------------------------------------------------------ lifecycle */
 
   let started = false;
   function start() {
-    if (!state.aiEnabled) { gadget.hidden = true; return; }
+    if (!state.aiEnabled) { gadget.hidden = true; placeGadget(); return; }
     renderGadget();
     if (started) return;
     started = true;

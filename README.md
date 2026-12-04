@@ -116,8 +116,11 @@ dashboard tab or gadget turns new events into notifications; the event id is the
 never double up. A minimal service worker (`/sw.js`) only shows notifications and focuses the dashboard on click:
 no caching, no push service, nothing leaves the network.
 
-**Gadget:** a small always-on-top AI meter on the desktop (View → AI usage gadget; drag it, double-click to roll it
-up). It also exists stand-alone at `/gadget`, a tiny page to keep in its own window or install as an app (Chrome/Edge:
+**Gadget:** a small AI meter on the desktop (View → AI usage gadget; double-click its title to roll it up). It docks
+at the right screen edge like the Vista sidebar: that column is taken out of the work area, so the main window
+(maximized too) slides left and narrows instead of being covered. Drop it near the left edge to dock it there, or
+anywhere else to let it float on top. When the screen is too narrow for the column plus a usable main window, the
+docked gadget steps aside and the tray icon keeps the numbers. It also exists stand-alone at `/gadget`, a tiny page to keep in its own window or install as an app (Chrome/Edge:
 Install page as app), with its own notification bell. The tray icon is a live two-bar meter (worst short and long
 window) with the numbers in its tooltip.
 

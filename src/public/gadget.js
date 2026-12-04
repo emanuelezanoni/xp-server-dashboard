@@ -21,8 +21,9 @@ function render() {
   document.title = pick ? `${Math.round(pick.window.usedPercent)}% · AI Usage` : 'AI Usage';
   const prefs = core.aiPrefs();
   const on = prefs.notify && 'Notification' in window && Notification.permission === 'granted';
-  bell.textContent = on ? '🔔' : '🔕';
+  bell.classList.toggle('off', !on);
   bell.title = on ? 'Notifications on (click to turn off)' : 'Turn on notifications';
+  bell.ariaLabel = bell.title;
 }
 
 async function load() {

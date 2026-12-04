@@ -1448,6 +1448,10 @@ $('.clip').addEventListener('click', () => {
   tipIndex += 1;
 });
 $('.balloon-close').addEventListener('click', () => { el.balloon.hidden = true; });
+// A tray balloon pops up exactly where Clippy stands: he steps up for as long as it is shown.
+new MutationObserver(() => {
+  el.clippy.style.setProperty('--lift', el.balloon.hidden ? '0px' : `${el.balloon.offsetHeight + 14}px`);
+}).observe(el.balloon, { attributes: true, attributeFilter: ['hidden'], childList: true, subtree: true, characterData: true });
 el.trayHealth.addEventListener('click', () => balloon('Service health', `${el.healthText.textContent}. ${el.lastCheck.textContent}`, 'info'));
 
 function tick() {

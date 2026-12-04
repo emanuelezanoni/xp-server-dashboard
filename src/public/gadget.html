@@ -13,9 +13,12 @@
 </head>
 <body class="gadget-page">
   <section class="desktop-gadget standalone" aria-label="AI usage">
-    <header class="gd-title"><img src="/assets/ai-usage.svg?v=__BUILD__" alt="" /><span>AI Usage</span>
-      <button type="button" id="gdNotify" title="Notifications">🔕</button>
-      <button type="button" id="gdOpen" title="Open the dashboard">⧉</button>
+    <header class="titlebar gd-title">
+      <div class="titlebar-title"><img class="titlebar-img" src="/assets/ai-usage.svg?v=__BUILD__" alt="" /><span>AI Usage</span></div>
+      <div class="window-buttons">
+        <button type="button" id="gdNotify" class="wb wb-bell off" title="Notifications" aria-label="Notifications"></button>
+        <button type="button" id="gdOpen" class="wb wb-popout" title="Open the dashboard" aria-label="Open the dashboard"></button>
+      </div>
     </header>
     <div id="gdBody" class="gd-body"><div class="gd-empty">Loading…</div></div>
     <footer id="gdFoot" class="gd-foot">&nbsp;</footer>

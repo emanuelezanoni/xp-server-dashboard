@@ -43,10 +43,12 @@ button { font: inherit; color: inherit; }
 /* ------------------------------------------------------------ desktop + windows */
 
 .desktop {
+  /* Gutter around the main window: scales with the smaller screen side, so short laptop screens don't lose 70px of height to it. */
+  --desk-pad: clamp(10px, min(3vw, 3.5vh), 36px);
   position: relative;
   height: calc(100vh - var(--taskbar-h));
   height: calc(100dvh - var(--taskbar-h));
-  padding: clamp(10px, 3vw, 36px);
+  padding: var(--desk-pad);
   overflow: hidden;
 }
 
@@ -62,8 +64,20 @@ button { font: inherit; color: inherit; }
 .window.minimized { display: none; }
 .window:not(.focused) .titlebar { filter: saturate(.55) brightness(1.12); }
 
-.main-window { position: relative; max-width: 1240px; height: 100%; margin: 0 auto; }
-.main-window.maximized { position: fixed; inset: 0 0 var(--taskbar-h) 0; max-width: none; height: auto; border-radius: 0; z-index: 50 !important; }
+/* Work area: a docked gadget reserves a column (--dock-left/right, measured from the screen edge, set by ai.js).
+   The main window stays centred while it can, then slides away from the column and finally narrows. */
+.main-window {
+  --rl: max(0px, var(--dock-left, 0px) - var(--desk-pad));
+  --rr: max(0px, var(--dock-right, 0px) - var(--desk-pad));
+  --mw: min(1240px, 100% - var(--rl) - var(--rr));
+  position: relative; width: var(--mw); height: 100%;
+  margin-left: clamp(var(--rl), (100% - var(--mw)) / 2, 100% - var(--mw) - var(--rr));
+}
+.main-window.maximized {
+  position: fixed; inset: 0 var(--dock-right, 0px) var(--taskbar-h) var(--dock-left, 0px);
+  width: auto; height: auto; margin: 0; border-radius: 0; z-index: 50 !important;
+}
+.main-window.maximized > .titlebar { border-radius: 0; }
 
 .floating {
   position: fixed; z-index: 30;
@@ -89,21 +103,30 @@ button { font: inherit; color: inherit; }
 .titlebar-title span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .titlebar-icon { width: 16px; height: 16px; }
 .titlebar-emoji { font-size: 14px; text-shadow: none; }
-.window-buttons { display: flex; gap: 2px; }
+.window-buttons { flex: none; display: flex; align-items: center; gap: 2px; }
+/* Caption buttons: one size everywhere (main window, dialogs, gadget). The glyph is a 21×21 SVG drawn on the
+   whole button (border included), odd-sized shapes on whole pixels around column/row 10, so it sits dead centre. */
 .wb {
-  position: relative; width: 21px; height: 21px; padding: 0; cursor: pointer;
+  --glyph: none;
+  --face: radial-gradient(circle at 90% 90%, #0043cf 0%, #2663de 55%, #5a8af0 90%, #6f9af5 100%);
+  flex: none; position: relative; width: 21px; height: 21px; padding: 0; cursor: pointer;
   border: 1px solid #fff; border-radius: 3px;
-  background: radial-gradient(circle at 90% 90%, #0043cf 0%, #2663de 55%, #5a8af0 90%, #6f9af5 100%);
+  background: var(--glyph) center / 21px 21px no-repeat border-box, var(--face) border-box;
   box-shadow: inset 0 0 0 1px rgba(0,0,0,.08);
 }
 .wb:hover { filter: brightness(1.18); }
 .wb:active { filter: brightness(.88); }
-.wb-close { background: radial-gradient(circle at 90% 90%, #cc4600 0%, #dc6527 55%, #e98b5f 90%, #ef9a72 100%); }
-.wb::before, .wb::after { content: ''; position: absolute; background: white; }
-.wb-min::before { left: 5px; bottom: 5px; width: 7px; height: 3px; }
-.wb-max::before { left: 4px; top: 4px; width: 11px; height: 11px; background: transparent; border: 1px solid white; border-top-width: 3px; }
-.wb-close::before, .wb-close::after { left: 9px; top: 3px; width: 2px; height: 13px; transform: rotate(45deg); }
-.wb-close::after { transform: rotate(-45deg); }
+.wb:focus-visible { outline: 1px dotted #fff; outline-offset: 1px; }
+.wb-close { --face: radial-gradient(circle at 90% 90%, #cc4600 0%, #dc6527 55%, #e98b5f 90%, #ef9a72 100%); }
+.wb-min { --glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 21 21' shape-rendering='crispEdges'%3E%3Crect x='7' y='13' width='7' height='3' fill='%23fff'/%3E%3C/svg%3E"); }
+.wb-max { --glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 21 21' shape-rendering='crispEdges'%3E%3Cpath fill='%23fff' fill-rule='evenodd' d='M6 6h9v9H6zM7 9v5h7V9z'/%3E%3C/svg%3E"); }
+.maximized .wb-max { --glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 21 21' shape-rendering='crispEdges'%3E%3Cpath fill='%23fff' fill-rule='evenodd' d='M8 6h7v7h-2v-1h1V8H9v1H8z'/%3E%3Cpath fill='%23fff' fill-rule='evenodd' d='M6 9h7v6H6zM7 11v3h5v-3z'/%3E%3C/svg%3E"); }
+.wb-close { --glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 21 21'%3E%3Cpath d='M7 7l7 7M14 7l-7 7' stroke='%23fff' stroke-width='2.2' stroke-linecap='square'/%3E%3C/svg%3E"); }
+.wb-rollup { --glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 21 21'%3E%3Cpath d='M6.5 12.5l4-4 4 4' fill='none' stroke='%23fff' stroke-width='2.2' stroke-linecap='square'/%3E%3C/svg%3E"); }
+.wb-rolldown { --glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 21 21'%3E%3Cpath d='M6.5 8.5l4 4 4-4' fill='none' stroke='%23fff' stroke-width='2.2' stroke-linecap='square'/%3E%3C/svg%3E"); }
+.wb-popout { --glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 21 21' shape-rendering='crispEdges'%3E%3Cpath fill='%23fff' fill-rule='evenodd' d='M5 8h8v1h-1v1H6v5h6v-3h1v4H5z'/%3E%3Cpath fill='%23fff' d='M10 5h6v6h-2V8.4l-3.3 3.3-1.4-1.4L12.6 7H10z' shape-rendering='geometricPrecision'/%3E%3C/svg%3E"); }
+.wb-bell { --glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 21 21'%3E%3Cpath fill='%23fff' d='M10.5 5a1 1 0 0 1 1 1v.3c1.8.5 3 2 3 4V13l1.3 1.6V15H5.2v-.4L6.5 13v-2.7c0-2 1.2-3.5 3-4V6a1 1 0 0 1 1-1zM9 16h3a1.5 1.5 0 0 1-3 0z'/%3E%3C/svg%3E"); }
+.wb-bell.off { --glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 21 21'%3E%3Cpath fill='%23fff' opacity='.7' d='M10.5 5a1 1 0 0 1 1 1v.3c1.8.5 3 2 3 4V13l1.3 1.6V15H5.2v-.4L6.5 13v-2.7c0-2 1.2-3.5 3-4V6a1 1 0 0 1 1-1zM9 16h3a1.5 1.5 0 0 1-3 0z'/%3E%3Cpath d='M5 5l11 11' stroke='%23fff' stroke-width='3'/%3E%3Cpath d='M5 5l11 11' stroke='%232663de' stroke-width='1.2'/%3E%3C/svg%3E"); }
 
 /* ------------------------------------------------------------ menubar + addressbar */
 
@@ -536,8 +559,8 @@ a.port:hover { background: #316ac5; color: white; }
 .balloon-close:hover, .bubble-close:hover { border-color: #999; background: white; color: #000; }
 
 .clippy {
-  position: fixed; right: 22px; bottom: calc(var(--taskbar-h) + 14px); z-index: 900;
-  display: flex; align-items: flex-end; gap: 8px; pointer-events: none;
+  position: fixed; right: 22px; bottom: calc(var(--taskbar-h) + 14px + var(--lift, 0px)); z-index: 900;
+  display: flex; align-items: flex-end; gap: 8px; pointer-events: none; transition: bottom .2s ease-out;
 }
 .clippy > * { pointer-events: auto; }
 .bubble {
@@ -551,6 +574,12 @@ a.port:hover { background: #316ac5; color: white; }
 .bubble p { margin: 0; line-height: 1.4; }
 .bubble-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
 .bubble-actions:empty { display: none; }
+/* With the gadget docked on the right, Clippy lives in the same column under it: the balloon goes above him so it
+   never spills over the main window. */
+body[data-dock="right"] .clippy { right: 12px; flex-direction: column; align-items: flex-end; gap: 4px; }
+body[data-dock="right"] .bubble { width: min(250px, var(--dock-right) - 24px); margin: 0 10px 0 0; }
+body[data-dock="right"] .bubble::before { content: ''; position: absolute; right: 33px; bottom: -13px; width: 16px; height: 13px; background: #222; clip-path: polygon(0 0, 100% 0, 75% 100%); }
+body[data-dock="right"] .bubble::after { right: 34px; bottom: -11px; width: 14px; height: 12px; clip-path: polygon(0 0, 100% 0, 75% 100%); border: 0; }
 .clip { width: 88px; height: 100px; padding: 0; border: 0; background: transparent; cursor: pointer; transform: rotate(-4deg); }
 .clip img { max-width: 100%; max-height: 100%; object-fit: contain; filter: drop-shadow(2px 4px 2px rgba(0,0,0,.3)); }
 .clippy.wiggle .clip { animation: wiggle .7s ease; }
@@ -750,15 +779,25 @@ a.port:hover { background: #316ac5; color: white; }
 .ai-radio-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .ai-radio-row label { display: flex; align-items: center; gap: 4px; }
 /* AI usage gadget: an XP tool window living on the desktop (and stand-alone at /gadget). */
-.desktop-gadget { position: absolute; top: 96px; right: 14px; z-index: 950; width: 260px; display: grid; background: #ece9d8; border: 1px solid #0a246a; border-radius: 6px 6px 3px 3px; box-shadow: 2px 3px 10px rgba(0,0,0,.35); font-size: 11px; overflow: hidden; user-select: none; }
-.desktop-gadget[hidden] { display: none; }
-.desktop-gadget.dragging { opacity: .85; }
-.gd-title { display: flex; align-items: center; gap: 5px; height: 20px; padding: 0 3px 0 5px; color: white; font-weight: 700; background: linear-gradient(#0a5fd8, #3d95ff 12%, #0050ee 60%, #0046d5); cursor: move; text-shadow: 1px 1px #0a246a; }
-.gd-title img { width: 14px; height: 14px; image-rendering: pixelated; }
-.gd-title span { flex: 1; font-size: 11px; }
-.gd-title button { width: 16px; height: 16px; display: grid; place-items: center; padding: 0; border: 1px solid #fff; border-radius: 3px; background: linear-gradient(#5b9bf8, #2a6ce8); color: white; font-size: 10px; line-height: 1; cursor: pointer; }
-.gd-title button[data-gd="close"] { background: linear-gradient(#e8836d, #c83a1a); }
-.gd-body { display: grid; gap: 1px; padding: 4px; max-height: min(60vh, 420px); overflow: auto; cursor: pointer; }
+/* Same frame and caption as every other window; only the body is gadget-sized. */
+.desktop-gadget {
+  --gadget-w: 260px;
+  position: absolute; top: var(--desk-pad); right: 12px; z-index: 950; width: var(--gadget-w);
+  display: flex; flex-direction: column; background: var(--window-bg);
+  border: 1px solid #0831d9; border-top: 0; border-radius: 8px 8px 0 0;
+  box-shadow: 0 0 0 1px rgba(0,0,0,.05), 4px 8px 22px rgba(0,0,0,.38);
+  font-size: 11px; overflow: hidden; user-select: none;
+}
+.desktop-gadget[hidden], .desktop-gadget.no-room { display: none; }
+/* Docked it is part of the desktop: dialogs open over it. Floating freely it stays on top, like a pinned gadget. */
+.desktop-gadget.docked { z-index: 5; }
+.desktop-gadget.dragging { opacity: .9; box-shadow: 0 0 0 1px rgba(0,0,0,.05), 8px 14px 30px rgba(0,0,0,.42); }
+.desktop-gadget .titlebar { cursor: move; }
+.desktop-gadget .titlebar-title span { font-size: 12px; }
+.gd-body { display: grid; gap: 3px; padding: 5px; overflow: auto; cursor: pointer; }
+/* Leave room under the docked gadget for Clippy; scroll inside when there are many accounts. */
+.desktop-gadget:not(.standalone) .gd-body { max-height: max(140px, min(420px, calc(100dvh - var(--taskbar-h) - var(--desk-pad) - 250px))); }
+body:has(#clippy[hidden]) .desktop-gadget:not(.standalone) .gd-body { max-height: max(140px, min(560px, calc(100dvh - var(--taskbar-h) - var(--desk-pad) * 2 - 40px))); }
 .gd-acct { display: grid; gap: 2px; padding: 4px 5px; background: white; border: 1px solid #d0d0bf; }
 .gd-acct.error { border-color: #e0a59a; }
 .gd-head { display: flex; align-items: center; gap: 4px; min-width: 0; }
@@ -775,13 +814,13 @@ a.port:hover { background: #316ac5; color: white; }
 .gd-bonus { color: #5b2a9e; }
 .gd-empty { padding: 12px 6px; text-align: center; color: var(--muted); }
 .gd-foot { padding: 2px 6px 4px; font-size: 10px; color: var(--muted); }
-.desktop-gadget.rolled { border-radius: 6px; }
+.desktop-gadget.rolled { border-bottom: 0; }
 .desktop-gadget.rolled .gd-body { display: none; }
-.gadget-page { display: block; margin: 0; overflow: auto; background: #ece9d8; }
-.desktop-gadget.standalone { position: static; width: auto; min-height: 100vh; grid-template-rows: auto auto 1fr; align-content: start; border: 0; border-radius: 0; box-shadow: none; }
-.desktop-gadget.standalone .gd-foot { align-self: start; }
-.desktop-gadget.standalone .gd-title { cursor: default; height: 22px; }
-.desktop-gadget.standalone .gd-body { max-height: none; }
+.desktop-gadget.rolled .titlebar { border-radius: 7px 7px 0 0; }
+.gadget-page { display: block; margin: 0; overflow: auto; background: var(--window-bg); }
+.desktop-gadget.standalone { position: static; width: auto; min-height: 100vh; border: 0; border-radius: 0; box-shadow: none; }
+.desktop-gadget.standalone .titlebar { cursor: default; border-radius: 0; }
+.desktop-gadget.standalone .gd-body { flex: none; max-height: none; }
 .tray-icon svg { vertical-align: -3px; }
 @media (max-width: 760px) {
   .desktop-gadget:not(.standalone) { display: none; }
