@@ -13,6 +13,7 @@ import { createIconStore, normalizeSvg } from './icons.js';
 import { createFaviconStore, faviconSite, isDomain } from './favicons.js';
 import { createCodexBar } from './codexbar.js';
 import { createAiMonitor } from './ai-monitor.js';
+import { createBackupMonitor } from './backup.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -55,6 +56,12 @@ const aiMonitor = createAiMonitor({
   file: codexbar.enabled ? path.join(path.dirname(process.env.CODEXBAR_CONFIG || path.join(path.dirname(configStore.configPath), 'codexbar', 'config.json')), 'monitor.json') : '',
 });
 if (codexbar.enabled) await aiMonitor.start().catch((error) => console.warn(`AI monitor unavailable: ${error.message}`));
+// Daily backup: reads the report folder of the backup job (read-only mount), remembers past days next to the catalog.
+const backup = createBackupMonitor({
+  dir: process.env.BACKUP_REPORT_DIR || '',
+  maxAgeHours: process.env.BACKUP_MAX_AGE_HOURS || 26,
+  historyFile: path.join(path.dirname(configStore.configPath), 'backup-history.json'),
+});
 // Bookmarks are plain links to sites elsewhere: never matched to containers or host ports.
 const serverServices = () => configStore.get().services.filter((service) => !service.bookmark);
 const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
@@ -72,6 +79,7 @@ const capabilities = () => ({
   hostScanEnabled: hostScan.enabled && auth.writesEnabled,
   aiUsageEnabled: Boolean(codexbar.available) && auth.writesEnabled,
   codexbarVersion: codexbar.version || null,
+  backupEnabled: backup.enabled,
   ...version,
 });
 
@@ -106,6 +114,11 @@ app.get('/api/status', async (_req, res) => {
 app.post('/api/status/refresh', async (_req, res) => {
   await status.refresh().catch(() => {});
   res.json({ ok: true });
+});
+
+app.get('/api/backup', async (req, res) => {
+  if (req.query.fresh === '1') await backup.refresh().catch(() => {});
+  res.json(backup.snapshot());
 });
 
 const iconHeaders = (type) => ({
@@ -167,6 +180,15 @@ app.get('/api/admin/favicon', async (req, res) => {
   if (!icon) return res.status(404).set('Cache-Control', 'private, max-age=300').type('text/plain').send('No favicon');
   res.set({ ...iconHeaders(icon.type), 'Cache-Control': 'private, max-age=3600' });
   return res.send(icon.body);
+});
+
+// The raw log names host paths and containers: admin-only, unlike the summary above.
+app.get('/api/admin/backup/log', async (_req, res) => {
+  try {
+    res.json({ log: await backup.log() });
+  } catch (error) {
+    res.status(502).json({ ok: false, error: `Log not readable: ${error.code || error.message}` });
+  }
 });
 
 app.get('/api/admin/config', (_req, res) => {
@@ -312,7 +334,9 @@ const server = app.listen(port, host, () => {
   console.log(docker.enabled ? `Docker discovery via ${process.env.DOCKER_HOST}` : 'Docker discovery off (set DOCKER_HOST to a docker-socket-proxy)');
   console.log(auth.enabled ? 'Basic auth enabled; admin API enabled' : 'Basic auth disabled; admin API locked unless ALLOW_UNAUTHENTICATED_WRITES=true');
   if (!configStore.writable) console.warn(`Config ${configPath} is not writable by this process; live editing is disabled.`);
+  console.log(backup.enabled ? `Backup status from ${process.env.BACKUP_REPORT_DIR}` : 'Backup status off (set BACKUP_REPORT_DIR to the folder with the backup report)');
   status.start();
+  backup.start();
 });
 
 // WebSocket upgrades bypass Express middleware, so authenticate them here before proxying.

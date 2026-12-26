@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" shape-rendering="crispEdges">
+  <!-- Hard drive with a green arrow going in, 16px pixel art. -->
+  <rect x="0" y="8" width="16" height="7" fill="#57534a"/>
+  <rect x="1" y="9" width="14" height="5" fill="#d9d4c3"/>
+  <rect x="1" y="9" width="14" height="1" fill="#fbf8ee"/>
+  <rect x="2" y="11" width="7" height="1" fill="#8d8778"/>
+  <rect x="12" y="11" width="2" height="2" fill="#2fbf2f"/>
+  <rect x="5" y="0" width="6" height="5" fill="#1c6b1c"/>
+  <rect x="3" y="4" width="10" height="1" fill="#1c6b1c"/>
+  <rect x="4" y="5" width="8" height="1" fill="#1c6b1c"/>
+  <rect x="5" y="6" width="6" height="1" fill="#1c6b1c"/>
+  <rect x="6" y="7" width="4" height="1" fill="#1c6b1c"/>
+  <rect x="6" y="1" width="4" height="4" fill="#4fd04f"/>
+  <rect x="6" y="5" width="4" height="1" fill="#4fd04f"/>
+  <rect x="7" y="6" width="2" height="1" fill="#4fd04f"/>
+</svg>

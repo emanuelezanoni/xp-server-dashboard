@@ -25,10 +25,14 @@ services:
       # Host discovery (web UIs not in containers): scans DOCKER_LINK_HOST unless HOST_SCAN_TARGET is set.
       # HOST_ADDRESSES: 100.64.0.10
       # CADDYFILE: /app/caddy/Caddyfile
+      # Daily backup status: folder with the report of the backup job (see README, Backup).
+      # BACKUP_REPORT_DIR: /app/backup-report
     volumes:
       - ./config:/app/config
       # Optional: adopt services with their Caddy subdomain instead of host:port.
       # - /path/to/Caddyfile:/app/caddy/Caddyfile:ro
+      # Optional: backup report folder, read-only.
+      # - /path/to/backup-report:/app/backup-report:ro
       # Optional: original Clippy sprite, kept out of the public image.
       # - ./clippy.png:/app/src/public/assets/clippy.png:ro
     depends_on:

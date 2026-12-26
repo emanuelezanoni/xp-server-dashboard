@@ -23,6 +23,7 @@ There is no Docker socket, host scan, system reverse-proxy edit, or magic discov
 - `src/auth.js` owns Basic auth and the write gate.
 - `src/proxy-router.js` is a config-backed proxy dispatcher. Proxy changes take effect after saving/reloading config; Express routes do not need to be remounted per service.
 - `src/status.js` probes configured services in the background and serves `/api/status` (up/down/unknown only, no URLs or error details).
+- `src/backup.js` reads the report folder of the daily backup job (read-only), judges it (failed, late, unreadable) and keeps past days in `config/backup-history.json`.
 - `src/public/app.js` renders the desktop and Service Manager UI.
 
 This split is intentionally small so later providers can be added without turning `server.js` into seafood pasta.

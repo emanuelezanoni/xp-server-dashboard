@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdtemp, writeFile, rm, readFile, readdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile, rm, readFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
@@ -43,6 +43,12 @@ await new Promise((resolve) => engine.listen(0, '127.0.0.1', resolve));
 
 await writeFile(configPath, `title: Smoke Dashboard\nsubtitle: Test config\nservices:\n  - id: docs\n    name: Docs\n    url: http://127.0.0.1:65535\n    category: Test\n    proxy: false\n`);
 
+const reportDir = path.join(tmp, 'report');
+await mkdir(reportDir);
+await writeFile(path.join(reportDir, 'last-run.log'), '[03:30:00] nas-a: backup\nsnapshot bcee749b saved\n');
+await writeFile(path.join(reportDir, 'last-run.md'), `# backup ${new Date().toISOString()}\n- nas-a: FAILED (backup)\n`);
+await writeFile(path.join(reportDir, 'status.json'), JSON.stringify({ time: new Date().toISOString(), ok: false, seconds: 5 }));
+
 const child = spawn(process.execPath, ['src/server.js'], {
   cwd: root,
   env: {
@@ -58,6 +64,7 @@ const child = spawn(process.execPath, ['src/server.js'], {
     ICON_REMOTE: 'false',
     ICON_CACHE_DIR: path.join(tmp, 'icons'),
     BUILD_SHA: 'abc1234def5678',
+    BACKUP_REPORT_DIR: reportDir,
   },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
@@ -116,11 +123,17 @@ try {
 
   await expect(cfg.dockerEnabled === true && cfg.build === 'abc1234def56' && cfg.version, 'config should expose docker capability and build info');
 
+  await expect(cfg.backupEnabled === true, 'config should expose the backup capability');
+  const backup = await api('/api/backup?fresh=1');
+  await expect(backup.state === 'failed' && backup.level === 'down' && backup.last.items[0].name === 'nas-a', 'backup status should report the failed copy');
+  await expect((await api('/api/admin/backup/log')).log.includes('snapshot bcee749b saved'), 'backup log should be readable by admins');
+  for (const url of ['/api/backup', '/api/admin/backup/log']) await expect((await fetch(`${base}${url}`)).status === 401, `${url} is behind auth`);
+
   const index = await fetch(`${base}/`, { headers: { authorization: authHeader } });
   const indexHtml = await index.text();
   await expect(index.ok && indexHtml.includes('/app.js?v=abc1234def56') && !indexHtml.includes('__BUILD__'), 'index should carry build-busted asset URLs');
   await expect((index.headers.get('cache-control') || '').includes('no-store'), 'index must not be cached');
-  for (const asset of ['/favicon.svg', '/favicon.ico', '/favicon-32.png', '/apple-touch-icon.png', '/manifest.webmanifest', '/assets/bliss.svg', '/styles.css', '/app.js', '/ai.js', '/ai-core.js', '/gadget.js', '/gadget.webmanifest', '/assets/ai-usage-192.png', '/assets/ai-usage-512.png']) {
+  for (const asset of ['/favicon.svg', '/favicon.ico', '/favicon-32.png', '/apple-touch-icon.png', '/manifest.webmanifest', '/assets/bliss.svg', '/styles.css', '/app.js', '/ai.js', '/ai-core.js', '/backup.js', '/assets/backup.svg', '/gadget.js', '/gadget.webmanifest', '/assets/ai-usage-192.png', '/assets/ai-usage-512.png']) {
     const response = await fetch(`${base}${asset}`, { headers: { authorization: authHeader } });
     await expect(response.ok, `missing asset ${asset}`);
   }

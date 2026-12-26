@@ -124,9 +124,27 @@ docked gadget steps aside and the tray icon keeps the numbers. It also exists st
 Install page as app), with its own notification bell. The tray icon is a live two-bar meter (worst short and long
 window) with the numbers in its tooltip.
 
+## Backup
+
+Tools → Backup (or `B`) shows how the server's daily backup went: result of every step, the last 14 days, size and number
+of versions per copy, the log. A failed or missing backup puts a yellow bar on top of the services, a red dot on the tray
+icon, a balloon, and (if ticked in the window) a browser notification while a dashboard tab is open.
+
+The dashboard does not run backups and has no access to them. It reads the folder where the backup job leaves its report:
+
+| File | Content |
+|---|---|
+| `status.json` | `{"time": "2026-12-26T03:34:10+01:00", "ok": true, "seconds": 106}`, written last. Required. |
+| `last-run.md` | One `- step-name: ok`, `WARN (...)` or `FAILED (...)` line per step, above the first `## ` heading. |
+| `last-run.log` | Emptied when a run starts. `[HH:MM:SS] <copy>: backup` followed by restic output gives sizes, snapshots and past days. |
+
+Mount the folder read-only and set `BACKUP_REPORT_DIR` to its path in the container (empty = feature off). A job that
+silently stops running leaves an old "ok" behind, so a report older than `BACKUP_MAX_AGE_HOURS` (default 26) is an alarm
+too, also when the folder itself has become unreadable. Past days are kept in `config/backup-history.json`.
+
 ## Keyboard
 
-`/` or `Ctrl+K` search · `Enter` open first match · `R` refresh status · `M` Service Manager · `D` Server Apps · `1`/`2`/`3` Tiles/Icons/Details · `Esc` close.
+`/` or `Ctrl+K` search · `Enter` open first match · `R` refresh status · `M` Service Manager · `D` Server Apps · `B` Backup · `1`/`2`/`3` Tiles/Icons/Details · `Esc` close.
 
 ## Deploy from the prebuilt image
 

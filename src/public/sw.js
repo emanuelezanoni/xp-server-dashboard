@@ -13,7 +13,7 @@ self.addEventListener('notificationclick', (event) => {
       const page = pages.find((client) => new URL(client.url).origin === self.location.origin && !new URL(client.url).pathname.startsWith('/gadget'));
       if (page) {
         await page.focus();
-        page.postMessage({ type: 'open-ai' });
+        page.postMessage({ type: `open-${target.searchParams.get('open') || 'ai'}` });
         return;
       }
     }

@@ -5,7 +5,7 @@ const EMOJI = {
   clip: '📎', globe: '🌐', music: '🎵', photo: '🖼️', download: '⬇️', shield: '🛡️', bell: '🔔', tasks: '✅', mail: '✉️', cloud: '☁️', game: '🎮',
 };
 const PREFS_KEY = 'xp-dashboard:prefs';
-const defaults = { view: 'tiles', group: true, downFirst: false, clippy: true, wallpaper: null, sort: null, aiGadget: true };
+const defaults = { view: 'tiles', group: true, downFirst: false, clippy: true, wallpaper: null, sort: null, aiGadget: true, backupNotify: false };
 const prefs = { ...defaults, ...safeJson(localStorage.getItem(PREFS_KEY)) };
 
 const state = {
@@ -401,6 +401,7 @@ async function loadConfig() {
   state.dockerEnabled = Boolean(config.dockerEnabled);
   state.hostScanEnabled = Boolean(config.hostScanEnabled);
   state.aiEnabled = Boolean(config.aiUsageEnabled);
+  state.backupEnabled = Boolean(config.backupEnabled);
   const theme = config.theme || {};
   el.title.textContent = config.title;
   document.body.dataset.wallpaper = prefs.wallpaper || theme.wallpaper || 'bliss';
@@ -417,6 +418,7 @@ async function loadConfig() {
   $$('[data-docker]').forEach((node) => { node.hidden = !state.dockerEnabled && !state.hostScanEnabled; });
   $$('[data-admin]').forEach((node) => { node.disabled = !state.writesEnabled; });
   $$('[data-ai]').forEach((node) => { node.hidden = !state.aiEnabled; });
+  $$('[data-backup]').forEach((node) => { node.hidden = !state.backupEnabled; });
   if (theme.clippy === false) prefs.clippy = false;
   el.clippy.hidden = !prefs.clippy;
   $('#categoryList').innerHTML = [...new Set(serverServices().map((s) => s.category || 'Services'))].map((c) => `<option value="${attr(c)}"></option>`).join('');
@@ -751,7 +753,7 @@ const commands = {
   'refresh-status': async () => {
     el.trayHealth.textContent = '⏳';
     await api('/api/status/refresh', { method: 'POST' }).catch(() => {});
-    await Promise.all([loadStatus(), loadDocker(true)]);
+    await Promise.all([loadStatus(), loadDocker(true), backupUi.load(true)]);
     balloon('Status refreshed', el.healthText.textContent, 'info');
   },
   'reload-config': async () => {
@@ -764,6 +766,7 @@ const commands = {
   'open-manager': () => openManager(),
   'open-docker': () => openDocker(),
   'open-ai': () => openAi(),
+  'open-backup': () => backupUi.open(),
   'toggle-ai-gadget': () => { aiUi.toggleGadget(); renderMenuChecks(); },
   'open-about': () => openWindow('about'),
   shortcuts: () => openWindow('about'),
@@ -859,6 +862,7 @@ document.addEventListener('keydown', (event) => {
   else if (key === 'm') openManager();
   else if (key === 'd' && (state.dockerEnabled || state.hostScanEnabled)) openDocker();
   else if (key === 'u' && state.aiEnabled) openAi();
+  else if (key === 'b' && state.backupEnabled) backupUi.open();
   else if (key === '1') setView('tiles');
   else if (key === '2') setView('icons');
   else if (key === '3') setView('details');
@@ -1465,9 +1469,10 @@ function tick() {
 
 // The AI window lives in its own modules; the build id travels along so a new image is never half-cached.
 const assetVersion = new URL(import.meta.url).search;
-const [{ setupAi }, aiCore] = await Promise.all([import(`./ai.js${assetVersion}`), import(`./ai-core.js${assetVersion}`)]);
+const [{ setupAi }, aiCore, { setupBackup }] = await Promise.all([import(`./ai.js${assetVersion}`), import(`./ai-core.js${assetVersion}`), import(`./backup.js${assetVersion}`)]);
 const aiUi = setupAi({ $, $$, api, timeAgo, state, prefs, savePrefs, openWindow, win, isOpen, balloon, renderMenuChecks }, aiCore);
 const openAi = (tab) => aiUi.openAi(tab);
+const backupUi = setupBackup({ $, api, timeAgo, bytes, escapeHtml, state, prefs, savePrefs, openWindow, isOpen, balloon, clippySay }, aiCore);
 
 /* ---------------------------------------------------------------- boot */
 
@@ -1482,6 +1487,7 @@ try {
 }
 aiUi.start();
 await loadStatus();
+backupUi.start();
 if (state.firstStatus) setTimeout(loadStatus, 2500);
 loadDocker();
 loadHost();
