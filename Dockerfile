@@ -61,4 +61,6 @@ EXPOSE 8080
 USER node
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s \
   CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||8080)+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
-CMD ["node", "src/server.js"]
+# No core dumps: a crashing sign-in tool would leave a 1.2 GB file in its account folder, inside the mounted config.
+# The limit is inherited by every child process; exec keeps node as PID 1.
+CMD ["sh", "-c", "ulimit -c 0; exec node src/server.js"]

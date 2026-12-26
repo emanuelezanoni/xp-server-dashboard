@@ -55,6 +55,7 @@ assert.match(envExample, /AUTH_PASSWORD=change-me-long-random-password/, '.env e
 
 const dockerfile = await text('Dockerfile');
 assert.match(dockerfile, /USER node/, 'Dockerfile should run as node user');
+assert.match(dockerfile, /ulimit -c 0; exec node src\/server\.js/, 'Dockerfile must disable core dumps (they would fill the mounted config folder)');
 assert.match(dockerfile, /HEALTHCHECK/, 'Dockerfile should define a healthcheck');
 assert.match(dockerfile, /npm ci/, 'Dockerfile should install from the lockfile');
 assert.ok(!/COPY config\/services\.example\.yaml \.\/config\//.test(dockerfile), 'Dockerfile must not bake the catalog into the mounted config path');
